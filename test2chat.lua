@@ -334,7 +334,7 @@ local docked = nil
 local SAVE_FILE = "fall_tp_v3.json"
 
 local PW, PH = 300, 440
-local root, panel, cRoot, cPanel
+local root, panel, cRoot, cPanel, prox
 local Lighting = game:GetService("Lighting")
 local sharedBlur = Lighting:FindFirstChild("FallTPSharedBlur")
 if not sharedBlur then
@@ -394,6 +394,10 @@ local function doSave()
                 ox = orb.Position.X.Offset, oy = orb.Position.Y.Offset,
                 s = CFG.uiScale, tab = currentTab, dock = docked, hue = CFG.hue,
             }
+            if prox then
+                ui.proxX = prox.Position.X.Offset
+                ui.proxY = prox.Position.Y.Offset
+            end
         end
         writefile(SAVE_FILE, HttpService:JSONEncode({cfg = CFG, places = pl, ui = ui}))
         _G[THEME_KEY] = {hue = CFG.hue}
@@ -832,7 +836,7 @@ root = new("Frame", {
     BackgroundTransparency = 1, ZIndex = 2, Active = false,
 }, gui)
 
-glassShadow(root, PW, PH, 4)
+-- Sombra desactivada: evita el rectangulo negro desfasado detras del panel.
 
 panel = new("Frame", {
     Size = UDim2.fromOffset(PW, PH), Position = UDim2.fromOffset(0, 0),
@@ -1389,10 +1393,170 @@ cy = cy + 36
 local artCard = new("Frame", {Size = UDim2.fromOffset(272, 154), Position = UDim2.fromOffset(6, cy), BackgroundColor3 = C.raise, BackgroundTransparency = 0.12, BorderSizePixel = 0, ZIndex = 6}, cfgScroll)
 corner(artCard, 10)
 stroke(artCard, C.violet, 1, 0.35)
-lbl(artCard, "ARTE ASCII  ·  ORIGINAL", 10, 6, 250, 18, 11, C.cyan, Enum.Font.GothamBold, 8)
-local artView = new("ScrollingFrame", {Name="ArtPreview", Position=UDim2.fromOffset(8, 28), Size=UDim2.fromOffset(256, 116), BackgroundColor3=C.void, BackgroundTransparency=0.15, BorderSizePixel=0, ScrollBarThickness=3, CanvasSize=UDim2.fromOffset(420, 320), ScrollingDirection=Enum.ScrollingDirection.XY, ZIndex=7}, artCard)
+lbl(artCard, "ARTE ASCII ORIGINAL  ·  DESLIZA", 10, 6, 250, 18, 11, C.cyan, Enum.Font.GothamBold, 8)
+local artView = new("ScrollingFrame", {Name="ArtPreview", Position=UDim2.fromOffset(8, 28), Size=UDim2.fromOffset(256, 116), BackgroundColor3=C.void, BackgroundTransparency=0.15, BorderSizePixel=0, ScrollBarThickness=4, CanvasSize=UDim2.fromOffset(720, 1500), ScrollingDirection=Enum.ScrollingDirection.XY, ZIndex=7}, artCard)
 corner(artView, 7)
-new("TextLabel", {BackgroundTransparency=1, Position=UDim2.fromOffset(6, 4), Size=UDim2.fromOffset(410, 300), Font=Enum.Font.Code, TextSize=8, TextXAlignment=Enum.TextXAlignment.Left, TextYAlignment=Enum.TextYAlignment.Top, TextWrapped=false, TextColor3=C.violet, Text="                                                    \n                                          ####      \n                                    #### ##  ##\n                                 ##       #   ####\n                               # #       ##   ##### \n            ## ###           ### # #################\n           ########         ### ##### ##############\n          #   ######       ################ ########\n         #      ######    ###########  #### ###### #\n         #       ##### ######### #   #   # # ### ## \n         #        #   #########   #   #   ### ######\n         #         #    ######    ##   #   ### #### \n         #          #   ###### #   # #    # ### ####\n         #           #### ## # #   ## #  ######  ###\n         #           ###  #### #    #  # ##### # ###\n         #           ## ##  #####   ## ## ## ###  ##\n         #          # ### # ### #    #### ##  # # ##\n         #          # ###   ### ##   ##### #  ######\n         #          ##### # ### # ## ### # #   ### #\n         #           ## ### ####   ##### ####   ####\n         #           #### ###### ###   # #####  ####\n                     #### # #######   ## ######  ###\n                    ####### ######## ### #######  ##\n                    ####### #### #### ####### ######", ZIndex=8}, artView)
+new("TextLabel", {BackgroundTransparency=1, Position=UDim2.fromOffset(6, 4), Size=UDim2.fromOffset(710, 1450), Font=Enum.Font.Code, TextSize=8, TextXAlignment=Enum.TextXAlignment.Left, TextYAlignment=Enum.TextYAlignment.Top, TextWrapped=false, TextColor3=C.violet, Text=[=[
+                                                                                      #
+                                          ####                                           #
+                                    #### ##  ##
+                                 ##       #   ####
+                               # #       ##   #####                                   ##
+            ## ###           ### # ##################
+           ########         ### ##### ################                            #
+          #   ######       ################ ######## ##
+         #      ######    ###########  #### ###### # ###                              #
+         #       ##### ######### #   #   # # ### ## # ###                           #
+         #        #   #########   #   #   ### ####### ####                    #
+         #         #    ######    ##   #   ### #### ## ## #
+         #          #   ###### #   # #    # ### #### #######
+         #           #### ## # #   ## #  ######  ### ########                     # #
+         #           ###  #### #    #  # ##### # ### ##########              #
+         #           ## ##  #####   ## ## ## ###  ## ### #  # ##            #
+         #          # ### # ### #    #### ##  # # ## ###### ###                 #
+         #          # ###   ### ##   ##### #  ###### #### ####  ##
+         #          ##### # ### # ## ### # #   ### ###########     ##             #
+         #           ## ### ####   ##### ####   ###### #### ####     ##     #
+         #           #### ###### ###   # #####  ####### ### #####       #      #
+                     #### # #######   ## ######  ### ## #### ###  #       #
+                    ####### ######## ### #######  ## ## ##### ###        #  #     #
+                    ####### #### #### ####### ###### ## ######  #####      #  ##
+          #         ####### ######### ### # #   ####### ####  ##  #####      ## ##
+          #         ####### # ## #### ##### #   ####### ######      ##            #
+          #         ### ### # ######## ## # # ############## ###  ##         #      #
+                    ### ### # ######## ## # ################# #####         ##    ## #
+           #        ##### # ## ########## ####### ########### ### ##        #       # ##
+           #        #####   #  #### ############## ###############  #       #         # #
+#          #         #### ###   ###    ##### #  ###############      ##    ##          # #
+#                    ###############    ##  # #   # # ########         ##  #             #
+ ##         #        # ##############   #        #  ##########           #                  #
+  #         #        ##### #### ####             # ####### ###            ##                 #
+  ##        #        ##########  # #   #           ######  # #              #                 #
+   #         #       #############     #          ###### # # #            #  ##                #
+    #        #       ##########                 ########## # #            #    ######          #
+    #        #       ## ########                ##  ######## #                ##
+    #         #      ###########                   ######### #            #  #                #
+     #        #      ######### ##                 ###### #####            ###                #
+     #        #       #############         #     ## ## ######            #
+                      ##### #######        #     ##  ## #####           #                   #
+     #         #      # ##### ### #             ##  ## ### ##         #                   ##
+               #       ######   #  ##          # #  #  ######       ##                   ##
+                #      # ##### ###   ##       #   ### #####     ###                     #
+     #          #       # #### # #     ##    #  ## ####### ###                         #
+                #          ####  #     #  ###  ######## ###                          #
+                           ###### #              ####  ##                           #
+                 #          ######## ###         #### #                           #
+                 #          ########## #          ##  #                         ##
+                  #         ############           ###                        ##
+                  #          #     #  ##            ####                    ##
+                                       #           #  ###                 ##
+                   #                    #        #     ###              ##
+                   #                                     # # #        ##
+                    # #                   #                 ##      ##
+                     ##                                      #    ##
+                     # # #                                   #####
+                      ##  #                          #        ###
+                        #                                       ###
+                       ##  #                           ##          ##
+                            #                      #   ##          ##
+                        ##                   #          ##          ###
+                        #                               ###         ####
+                         #                              # ##          ###
+                         #                               ###           # #
+                          #                              ####       #   ###
+                          #                #  # ###       # #    ###      #
+                           #                 ######       ####   ####     ###
+                           #                #######      # ###   ####      ###
+                            #     #         ########      ####  ### ##      ###
+                            #     #       # # ### #       ####  ######      ####
+                             #    ##     #  ####            ##  #### #      ####
+                             #     ##              #       ###   ####  #   #####
+                              #    ##    # #                ##             ##
+                              #     #    #             #   ###            ## #
+                                    ######## #             ###           #####
+                               #    ##########    #####   ####         ######
+                               #     ######## ################       ########
+                               ###########  ##  ##############   ########## #
+                               ####    ####### ################ #############
+                               #           ####### #######  ##############
+                                              #########        ##########
+                                                          #     ####  #
+                                #              #          #       ###
+                                #             ##          #       #  #
+                                #              #         ##      ##  #
+                                #             ##         ##      ##  #
+                                #             ##        ##      ##   ##
+                                #             # #      ##       ##   ##
+                                #            ## #              ##    ##
+                                #           ##  #             ###   ###
+                                            #   #             ##    # #
+                               #           ##   #            ##    ## #
+                               #           #    ##          # #   ##  #
+                              #            #     #           #    #   #
+                             #             #     #         #      #   ##
+                            #              #     #          #     #    #
+                           #               #     #          #     #    ##
+                         ##                 #   ##          #    #      #
+                        #                   #####           #    #      ##
+                      ##                                    #    #      ##
+                     #                            #         #    #      #
+                    #                            #          #     #    ##
+                   #                             #          #      #  ##
+                  #                             #           #       # #
+                 #                             #                     ##
+               ##                             ##            ##
+              ##                              #             ##
+              ##                                            #
+             # ##                                            ##
+            # ###                                            ##
+            ######                                           ##
+           ########                                          ##
+           ##########                                         ##
+          ### ########                                        ###
+         ### #### # ####                                     #####
+         ##  ####### #####                                  ##  ###
+        ###  #######   ######                              ###  ###
+        ##  ###### #  ## ####### #                       ###    ####
+        ##  #### # ##   # ### #  #  ##   # #          #####     #####
+       ##   #### # ##      ###    #      #      #  ####          ####
+       ##   ####  ###        ###      #####          ##         #####
+        ##  ##### ###         #      ####        # ###          #####
+        ### ## ##  ##          #    #### #     # ###            #####
+         ##### ## ####          ###   ###  # # ####             #####
+                #######          # # ######    ###              ### #
+         #      ##   ###          ##  ########                  ## # #
+         #       ##   ##           #######   ##                 ##  #####
+         #       ##    ##           # ## ##                     ###  ######
+         #       ###   ##            ### ###                    ##    ######
+                 ###    ##           ####                       ## #   ## ###
+          #      ###    ##           #  ##                       #      ## #
+          #        #    ##           #   #                      ## #    ##    ##
+                         ##          #   #                      ##   #   ####
+           #              #           #                         #             #
+           #                          #                         #
+                                      #                         #
+            #                          #                        #
+            #                          ##                       #
+             #                         ##                       #
+             #                          #
+              #                         #                      #
+              #                         #                      #
+                                            #                      #
+               #
+
+                #                            #                    #
+                #                        #                    #
+                 #                       #                    #
+                  #
+                  #                       #                  #
+
+###    ### ######   ######  ######   ######  ######   #####  
+####  #### ##   ## ##      ##       ##    ## ##   ## ##   ## 
+## #### ## ######  ##      ##   ### ##    ## ##   ## ####### 
+##  ##  ## ##   ## ##      ##    ## ## __ ## ##   ## ##   ## 
+##      ## ##   ##  ######  ######   ######  ######  ##   ## 
+                                        ^^
+]=], ZIndex=8}, artView)
 cy = cy + 162
 
 btn(cfgScroll, "RESTAURAR POSICION DE LA INTERFAZ", 6, cy, 272, 30, C.track, C.cyan, 10, 7, function()
@@ -2137,7 +2301,7 @@ cRoot = new("Frame", {
     Size = UDim2.fromOffset(CW, CH2), Position = UDim2.fromOffset(12, 60),
     BackgroundTransparency = 1, Visible = false, ZIndex = 2,
 }, gui)
-glassShadow(cRoot, CW, CH2, 4)
+-- Sin sombra rectangular: ambos paneles comparten el mismo fondo glass.
 cPanel = new("Frame", {
     Size = UDim2.fromOffset(CW, CH2), BackgroundColor3 = C.glass,
     BackgroundTransparency = 0.12, Active = true, ZIndex = 3,
@@ -2233,9 +2397,7 @@ btn(cPages.car, "LANZAR (VICTIMA)", 146, 34, 138, 26, C.violet, C.text, 10, 6, f
     launch(nearestCar(600, false), victimPos())
 end)
 btn(cPages.car, "ESCAPE CERRADO", 0, 64, 138, 26, C.red, C.text, 10, 6, escape)
-btn(cPages.car, "GUARDAR (V)", 146, 64, 138, 26, C.green, C.void, 10, 6, function()
-    shopCar(carOfSeat() or nearestCar(60, false))
-end)
+
 btn(cPages.car, "CAR SPEED (HUB)", 0, 94, 284, 28, C.blue, C.text, 11, 6, function()
     log("cargando car hub...")
     local ok, err = pcall(function()
@@ -2243,7 +2405,6 @@ btn(cPages.car, "CAR SPEED (HUB)", 0, 94, 284, 28, C.blue, C.text, 11, 6, functi
     end)
     log(ok and "car hub cargado" or ("car hub fallo: " .. tostring(err)))
 end)
-lbl(cPages.car, "GUARDAR monta primero y luego manda V", 0, 126, 284, 14, 9, C.muted, Enum.Font.Gotham, 5)
 lbl(cPages.car, "ESCAPE prueba los 3 carros mas cercanos", 0, 140, 284, 14, 9, C.muted, Enum.Font.Gotham, 5)
 lbl(cPages.car, "DANO endereza el carro antes de golpear", 0, 154, 284, 14, 9, C.muted, Enum.Font.Gotham, 5)
 
@@ -2373,13 +2534,21 @@ logBox = new("TextBox", {
 corner(logBox, 6)
 
 -- Panel de proximidad (glass)
-local prox = new("Frame", {
+prox = new("Frame", {
     Size = UDim2.fromOffset(240, 104), Position = UDim2.new(0.5, -120, 1, -116),
     BackgroundColor3 = C.glass, BackgroundTransparency = 0.12, Visible = false, ZIndex = 30,
 }, gui)
 corner(prox, 14)
 animatedGlassStroke(prox, 1.4)
 local proxName = lbl(prox, "", 10, 6, 220, 16, 12, C.text, Enum.Font.GothamBold, 31)
+proxName.Active = true
+local function clampProx(x, y)
+    local vp = viewport()
+    local w, h = prox.AbsoluteSize.X, prox.AbsoluteSize.Y
+    return math.clamp(x, 2, math.max(2, vp.X - w - 2)),
+           math.clamp(y, 2, math.max(2, vp.Y - h - 2))
+end
+attachDrag(proxName, prox, {kind = "proximity", clampFn = clampProx})
 
 local proxCar, proxHL = nil, nil
 local function setHighlight(car)
@@ -2596,6 +2765,8 @@ if cam then
         setPanelPos(x, y)
         clampOrb()
         updatePeek()
+        local qx, qy = clampProx(prox.AbsolutePosition.X, prox.AbsolutePosition.Y)
+        prox.Position = UDim2.fromOffset(qx, qy)
         local cx, cy = CAOS.clampCaos(CAOS.cRoot.AbsolutePosition.X, CAOS.cRoot.AbsolutePosition.Y)
         CAOS.cRoot.Position = UDim2.fromOffset(cx, cy)
     end)
@@ -2738,6 +2909,10 @@ if type(savedUI) == "table" then
     end
     if tonumber(savedUI.ox) and tonumber(savedUI.oy) then
         orb.Position = UDim2.fromOffset(savedUI.ox, savedUI.oy)
+    end
+    if tonumber(savedUI.proxX) and tonumber(savedUI.proxY) then
+        local px, py = clampProx(savedUI.proxX, savedUI.proxY)
+        prox.Position = UDim2.fromOffset(px, py)
     end
 end
 CAOS.cRoot.Position = UDim2.fromOffset(12, math.max(2, vp0.Y - CAOS.CH2 - 20))
