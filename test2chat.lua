@@ -154,7 +154,7 @@ local function glassShadow(parent, w, h, offset)
         Size = UDim2.fromOffset(w, h),
         Position = UDim2.fromOffset(offset or 4, offset or 5),
         BackgroundColor3 = Color3.new(0, 0, 0),
-        BackgroundTransparency = 0.55,
+        BackgroundTransparency = 0.72,
         BorderSizePixel = 0,
         ZIndex = (parent.ZIndex or 1) - 1,
     }, parent)
@@ -241,19 +241,7 @@ local function btn(parent, text, x, y, w, h, color, textColor, size, z, fn)
     bind(b.MouseButton1Down, function()
         b.BackgroundColor3 = b:GetAttribute("Base"):Lerp(Color3.new(1, 1, 1), 0.25)
     end)
-    bind(b.MouseEnter, function()
-        pcall(function()
-            TweenService:Create(b, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-                {BackgroundTransparency = 0.06}):Play()
-        end)
-    end)
-    local function restore()
-        b.BackgroundColor3 = b:GetAttribute("Base")
-        pcall(function()
-            TweenService:Create(b, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-                {BackgroundTransparency = 0}):Play()
-        end)
-    end
+    local function restore() b.BackgroundColor3 = b:GetAttribute("Base") end
     bind(b.MouseButton1Up, restore)
     bind(b.MouseLeave, restore)
     if fn then
@@ -346,7 +334,41 @@ local docked = nil
 local SAVE_FILE = "fall_tp_v3.json"
 
 local PW, PH = 300, 440
-local root, panel, uiScale, header, peekBtn, orb, orbLbl, orbRing, orbDot
+local root, panel, cRoot, cPanel
+local Lighting = game:GetService("Lighting")
+local sharedBlur = Lighting:FindFirstChild("FallTPSharedBlur")
+if not sharedBlur then
+    sharedBlur = Instance.new("BlurEffect")
+    sharedBlur.Name = "FallTPSharedBlur"
+    sharedBlur.Size = 0
+    sharedBlur.Parent = Lighting
+end
+local function syncPanelBlur()
+    local shouldBlur = (root and root.Visible) or (cRoot and cRoot.Visible)
+    tween(sharedBlur, 0.22, {Size = shouldBlur and 10 or 0})
+end
+local function animatePanelOpen(r, p, x, y)
+    r.Visible = true
+    p.Visible = true
+    local sc = p:FindFirstChildOfClass("UIScale")
+    if sc then
+        sc.Scale = CFG.uiScale * 0.94
+        tween(sc, 0.24, {Scale = CFG.uiScale}, Enum.EasingStyle.Back)
+    end
+    p.BackgroundTransparency = 0.28
+    tween(p, 0.22, {BackgroundTransparency = 0.12})
+    if x and y then r.Position = UDim2.fromOffset(x, y) end
+    syncPanelBlur()
+end
+local function animatePanelClose(r, p)
+    local sc = p:FindFirstChildOfClass("UIScale")
+    if sc then tween(sc, 0.16, {Scale = CFG.uiScale * 0.94}) end
+    tween(p, 0.16, {BackgroundTransparency = 1})
+    task.delay(0.17, function()
+        if alive() and r and p then r.Visible = false; p.Visible = false; syncPanelBlur() end
+    end)
+end
+local uiScale, header, peekBtn, orb, orbLbl, orbRing, orbDot
 local stateLbl, timeLbl, metaLbl, progFill, teleFrame, teleBars = nil, nil, nil, nil, nil, {}
 local tabP, tabL, tabA, btnTabP, btnTabL, btnTabA
 local targetLbl, searchBox, playerList, primaryBtn, velChip
@@ -568,7 +590,7 @@ local function clampPanel(x, y)
     local vp = viewport()
     local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
     local keep = 42
-    return math.clamp(x, -(w - keep), vp.X - keep), math.clamp(y, 2, vp.Y - keep)
+    return math.clamp(x, 2, math.max(2, vp.X - w - 2)), math.clamp(y, 2, math.max(2, vp.Y - h - 2))
 end
 local function setPanelPos(x, y)
     root.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
@@ -784,18 +806,6 @@ gui = new("ScreenGui", {
     IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, pg)
 
--- Acabado inspirado en uiprofesional.lua: desenfoque suave al mostrar/ocultar.
-local Lighting = game:GetService("Lighting")
-local menuBlur = Lighting:FindFirstChild("FallTPMenuBlur")
-if not menuBlur then
-    menuBlur = new("BlurEffect", {Name = "FallTPMenuBlur", Size = 0}, Lighting)
-end
-THEME.setMenuBlur = function(enabled)
-    if menuBlur and menuBlur.Parent then
-        tween(menuBlur, 0.28, {Size = enabled and 12 or 0}, Enum.EasingStyle.Quint)
-    end
-end
-
 -- Orbe flotante con anillo animado
 orb = new("TextButton", {
     Size = UDim2.fromOffset(48, 48), Position = UDim2.new(1, -56, 0.32, 0),
@@ -887,9 +897,7 @@ stopBtn.Visible = false
 
 btn(header, "-", 240, 6, 26, 22, C.track, C.muted, 14, 9, function() dockNearest() end)
 btn(header, "X", 270, 6, 26, 22, C.track, C.muted, 11, 9, function()
-    panel.Visible = false
-    root.Visible = false
-    if THEME.setMenuBlur then THEME.setMenuBlur(false) end
+    animatePanelClose(root, panel)
     queueSave()
 end)
 
@@ -1048,13 +1056,6 @@ primaryBtn = btn(tabP, "INICIAR TP SPAM FALL", 8, 172, 284, 32, C.green, C.void,
 end)
 grad(primaryBtn, C.green, C.cyan, 0)
 
-btn(tabP, "FALL MANUAL", 8, 208, 138, 26, C.violet, C.text, 11, 6, function()
-    local c, h, hrp = getChar()
-    if not (c and hrp) then setStatus("Sin personaje", "bad") return end
-    c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CFG.height, 0)))
-    hrp.AssemblyLinearVelocity = Vector3.new(0, -CFG.fallVel, 0)
-    setStatus("Fall manual aplicado", "ok")
-end)
 velChip = btn(tabP, "VEL LLEGADA: 0", 154, 208, 138, 26, C.track, C.text, 11, 6, function()
     CFG.landVel = (CFG.landVel == 0) and -60 or 0
     velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel)
@@ -1385,15 +1386,21 @@ btn(actRow2, "GUARDAR CFG", 140, 0, 132, 30, C.green, C.void, 11, 7, function()
 end)
 cy = cy + 36
 
+local artCard = new("Frame", {Size = UDim2.fromOffset(272, 154), Position = UDim2.fromOffset(6, cy), BackgroundColor3 = C.raise, BackgroundTransparency = 0.12, BorderSizePixel = 0, ZIndex = 6}, cfgScroll)
+corner(artCard, 10)
+stroke(artCard, C.violet, 1, 0.35)
+lbl(artCard, "ARTE ASCII  ·  ORIGINAL", 10, 6, 250, 18, 11, C.cyan, Enum.Font.GothamBold, 8)
+local artView = new("ScrollingFrame", {Name="ArtPreview", Position=UDim2.fromOffset(8, 28), Size=UDim2.fromOffset(256, 116), BackgroundColor3=C.void, BackgroundTransparency=0.15, BorderSizePixel=0, ScrollBarThickness=3, CanvasSize=UDim2.fromOffset(420, 320), ScrollingDirection=Enum.ScrollingDirection.XY, ZIndex=7}, artCard)
+corner(artView, 7)
+new("TextLabel", {BackgroundTransparency=1, Position=UDim2.fromOffset(6, 4), Size=UDim2.fromOffset(410, 300), Font=Enum.Font.Code, TextSize=8, TextXAlignment=Enum.TextXAlignment.Left, TextYAlignment=Enum.TextYAlignment.Top, TextWrapped=false, TextColor3=C.violet, Text="                                                    \n                                          ####      \n                                    #### ##  ##\n                                 ##       #   ####\n                               # #       ##   ##### \n            ## ###           ### # #################\n           ########         ### ##### ##############\n          #   ######       ################ ########\n         #      ######    ###########  #### ###### #\n         #       ##### ######### #   #   # # ### ## \n         #        #   #########   #   #   ### ######\n         #         #    ######    ##   #   ### #### \n         #          #   ###### #   # #    # ### ####\n         #           #### ## # #   ## #  ######  ###\n         #           ###  #### #    #  # ##### # ###\n         #           ## ##  #####   ## ## ## ###  ##\n         #          # ### # ### #    #### ##  # # ##\n         #          # ###   ### ##   ##### #  ######\n         #          ##### # ### # ## ### # #   ### #\n         #           ## ### ####   ##### ####   ####\n         #           #### ###### ###   # #####  ####\n                     #### # #######   ## ######  ###\n                    ####### ######## ### #######  ##\n                    ####### #### #### ####### ######", ZIndex=8}, artView)
+cy = cy + 162
+
 btn(cfgScroll, "RESTAURAR POSICION DE LA INTERFAZ", 6, cy, 272, 30, C.track, C.cyan, 10, 7, function()
     docked = nil
     peekBtn.Visible = false
-    root.Visible = true
-    panel.Visible = true
-    if THEME.setMenuBlur then THEME.setMenuBlur(true) end
     applyScale(CFG.uiScale)
-    local vp = viewport()
-    setPanelPos(math.clamp(12, 0, math.max(0, vp.X - 60)), 60)
+    local x, y = clampPanel(12, 60)
+    animatePanelOpen(root, panel, x, y)
     orb.Position = UDim2.new(1, -54, 0.32, 0)
     clampOrb()
     queueSave()
@@ -2106,7 +2113,7 @@ end
 
 -- ====================== UI CAOS GLASS =======================
 local CW, CH2 = 300, 418
-local cRoot, cPanel, carList, stealList
+local carList, stealList
 local cxOrb = new("TextButton", {
     Size = UDim2.fromOffset(46, 46), Position = UDim2.new(1, -54, 0.32, 54),
     BackgroundColor3 = C.orange, BackgroundTransparency = 0.1,
@@ -2153,7 +2160,7 @@ btn(cHead, "STOP", 232, 4, 34, 22, C.track, C.red, 9, 8, function()
     log("STOP solicitado")
 end)
 btn(cHead, "X", 270, 4, 24, 22, C.track, C.muted, 10, 8, function()
-    cRoot.Visible = false
+    animatePanelClose(cRoot, cPanel)
 end)
 
 local vChip = new("Frame", {
@@ -2356,8 +2363,14 @@ refreshCars = function()
     carList.CanvasSize = UDim2.fromOffset(0, math.max(y + 3, 10))
 end
 
--- La consola visual se retira para dejar el panel limpio; el registro interno sigue disponible.
-logBox = nil
+logBox = new("TextBox", {
+    Size = UDim2.fromOffset(284, 82), Position = UDim2.fromOffset(8, 326),
+    BackgroundColor3 = C.surface, BackgroundTransparency = 0.15,
+    TextColor3 = C.text, TextSize = 9, Font = Enum.Font.Code,
+    TextWrapped = true, MultiLine = true, TextEditable = false, ClearTextOnFocus = false,
+    Text = "", TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5,
+}, cPanel)
+corner(logBox, 6)
 
 -- Panel de proximidad (glass)
 local prox = new("Frame", {
@@ -2442,7 +2455,13 @@ end
 attachDrag(cHead, cRoot, {kind = "caos", clampFn = clampCaos, onDrop = function() end})
 attachDrag(cxOrb, cxOrb, {
     kind = "cxorb", clampFn = clampCxOrb,
-    onTap = function() cRoot.Visible = not cRoot.Visible end,
+    onTap = function()
+        if cRoot.Visible then animatePanelClose(cRoot, cPanel)
+        else
+            local xx, yy = clampCaos(cRoot.AbsolutePosition.X, cRoot.AbsolutePosition.Y)
+            animatePanelOpen(cRoot, cPanel, xx, yy)
+        end
+    end,
 })
 
 -- ===== BUCLE CAOS =====
@@ -2540,12 +2559,14 @@ attachDrag(orb, orb, {
     onDrop = function() snapOrb() end,
     onTap = function()
         local vis = not root.Visible
-        root.Visible = vis
-        panel.Visible = vis
-        if THEME.setMenuBlur then THEME.setMenuBlur(vis) end
         if vis then
+            docked = nil
+            peekBtn.Visible = false
+            local xx, yy = clampPanel(root.AbsolutePosition.X, root.AbsolutePosition.Y)
+            animatePanelOpen(root, panel, xx, yy)
             updatePeek()
-            if docked then undock() end
+        else
+            animatePanelClose(root, panel)
         end
         queueSave()
     end,
@@ -2614,7 +2635,6 @@ bind(RunService.Heartbeat, function(dt)
             peekBtn.Visible = false
             root.Visible = true
             panel.Visible = true
-            if THEME.setMenuBlur then THEME.setMenuBlur(true) end
             local vp = viewport()
             setPanelPos(12, math.clamp(60, 2, math.max(2, vp.Y - 60)))
             orb.Position = UDim2.new(1, -54, 0.32, 0)
@@ -2709,7 +2729,6 @@ if fit < 1 then
     CFG.uiScale = math.clamp(math.floor(fit * 20) / 20, 0.6, 1.4)
 end
 applyScale(CFG.uiScale)
-if THEME.setMenuBlur then THEME.setMenuBlur(root.Visible and panel.Visible) end
 
 local savedUI = _G.__FALLTP_UI
 if type(savedUI) == "table" then
@@ -2721,7 +2740,8 @@ if type(savedUI) == "table" then
         orb.Position = UDim2.fromOffset(savedUI.ox, savedUI.oy)
     end
 end
-CAOS.cRoot.Position = UDim2.fromOffset(12, math.max(60, vp0.Y - CAOS.CH2 - 20))
+CAOS.cRoot.Position = UDim2.fromOffset(12, math.max(2, vp0.Y - CAOS.CH2 - 20))
+syncPanelBlur()
 task.defer(function()
     task.wait(0.1)
     if not alive() then return end
