@@ -1,4 +1,4 @@
- local GEN_KEY, CONN_KEY, THEME_KEY = "__FALLTP_GEN", "__FALLTP_CONNS", "__FALLTP_THEME"
+local GEN_KEY, CONN_KEY, THEME_KEY = "__FALLTP_GEN", "__FALLTP_CONNS", "__FALLTP_THEME"
 
 if type(_G[CONN_KEY]) == "table" then
     for i = 1, #_G[CONN_KEY] do
