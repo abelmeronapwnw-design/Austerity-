@@ -333,7 +333,7 @@ local undoBuf, undoUntil = nil, 0
 local docked = nil
 local SAVE_FILE = "fall_tp_v3.json"
 
-local PW, PH = 300, 440
+local PW, PH = 360, 440
 local root, panel, cRoot, cPanel, prox
 local Lighting = game:GetService("Lighting")
 local sharedBlur = Lighting:FindFirstChild("FallTPSharedBlur")
@@ -370,7 +370,7 @@ local function animatePanelClose(r, p)
 end
 local uiScale, header, peekBtn, orb, orbLbl, orbRing, orbDot
 local stateLbl, timeLbl, metaLbl, progFill, teleFrame, teleBars = nil, nil, nil, nil, nil, {}
-local tabP, tabL, tabA, btnTabP, btnTabL, btnTabA
+local tabP, tabL, tabA, tabArte, btnTabP, btnTabL, btnTabA, btnTabArte
 local targetLbl, searchBox, playerList, primaryBtn, velChip
 local nameBox, placeList, placeInfo, sortBtn, nearBtn
 local cfgScroll, quick = {}, {}
@@ -566,10 +566,16 @@ local function isInputActive(inp)
         or inp.UserInputType == Enum.UserInputType.Touch
 end
 bind(UIS.InputChanged, function(inp)
-    if not pointer or inp ~= pointer.input then return end
-    local d = v2(inp.Position) - pointer.start
+    if not pointer then return end
+    local inputType = pointer.input.UserInputType
+    local isMatchingTouch = inputType == Enum.UserInputType.Touch and inp == pointer.input
+    local isMouseMotion = inputType == Enum.UserInputType.MouseButton1
+        and inp.UserInputType == Enum.UserInputType.MouseMovement
+    if not (isMatchingTouch or isMouseMotion) then return end
+    local pos = v2(inp.Position)
+    local d = pos - pointer.start
     if math.abs(d.X) + math.abs(d.Y) > 6 then pointer.moved = true end
-    if pointer.onMove then pcall(pointer.onMove, pointer, inp, d) end
+    if pointer.onMove then pcall(pointer.onMove, pointer, pos, d) end
 end)
 bind(UIS.InputEnded, function(inp) releasePointer(inp, false) end)
 bind(UIS.WindowFocusReleased, function()
@@ -593,8 +599,10 @@ end
 local function clampPanel(x, y)
     local vp = viewport()
     local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
-    local keep = 42
-    return math.clamp(x, 2, math.max(2, vp.X - w - 2)), math.clamp(y, 2, math.max(2, vp.Y - h - 2))
+    -- Deja salir parte del panel, pero conserva visible el encabezado y un agarre lateral.
+    local keepX, keepY = math.min(42, w), 34
+    return math.clamp(x, -(w - keepX), math.max(0, vp.X - keepX)),
+           math.clamp(y, 0, math.max(0, vp.Y - keepY))
 end
 local function setPanelPos(x, y)
     root.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
@@ -673,10 +681,11 @@ local function attachDrag(handle, target, opts)
         local abs = Vector2.new(target.AbsolutePosition.X, target.AbsolutePosition.Y)
         claim(inp, {
             kind = opts.kind or "drag",
-            grab = v2(inp.Position) - abs,
-            onMove = function(p, input)
+            origin = abs,
+            onMove = function(p, currentPos, delta)
                 if not p.moved then return end
-                local want = v2(input.Position) - p.grab
+                -- Mover desde la posición inicial + delta evita el salto al comenzar a arrastrar.
+                local want = p.origin + delta
                 if opts.clampFn then
                     local cx, cy = opts.clampFn(want.X, want.Y)
                     target.Position = UDim2.fromOffset(math.floor(cx + 0.5), math.floor(cy + 0.5))
@@ -899,8 +908,8 @@ stopBtn = btn(header, "PARAR", 126, 6, 56, 22, C.red, C.text, 10, 9, function()
 end)
 stopBtn.Visible = false
 
-btn(header, "-", 240, 6, 26, 22, C.track, C.muted, 14, 9, function() dockNearest() end)
-btn(header, "X", 270, 6, 26, 22, C.track, C.muted, 11, 9, function()
+btn(header, "-", 300, 6, 26, 22, C.track, C.muted, 14, 9, function() dockNearest() end)
+btn(header, "X", 330, 6, 26, 22, C.track, C.muted, 11, 9, function()
     animatePanelClose(root, panel)
     queueSave()
 end)
@@ -917,16 +926,16 @@ lbl(peekBtn, "T\nP", 0, PH / 2 - 20, 34, 40, 11, C.muted, Enum.Font.GothamBold, 
 
 -- Tarjeta de estado
 local card = new("Frame", {
-    Size = UDim2.fromOffset(284, 48), Position = UDim2.fromOffset(8, 40),
+    Size = UDim2.fromOffset(344, 48), Position = UDim2.fromOffset(8, 40),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.18, ZIndex = 4,
 }, panel)
 corner(card, 10)
 stroke(card, C.line, 1, 0.5)
-stateLbl = lbl(card, "Listo", 10, 4, 190, 16, 12, C.cyan, Enum.Font.GothamBold, 5)
-timeLbl = lbl(card, "0.0s", 200, 4, 74, 16, 11, C.muted, Enum.Font.Code, 5, Enum.TextXAlignment.Right)
-metaLbl = lbl(card, "int 0/40  ·  ult --  ·  mejor --", 10, 20, 264, 13, 10, C.muted, Enum.Font.Code, 5)
+stateLbl = lbl(card, "Listo", 10, 4, 245, 16, 12, C.cyan, Enum.Font.GothamBold, 5)
+timeLbl = lbl(card, "0.0s", 260, 4, 74, 16, 11, C.muted, Enum.Font.Code, 5, Enum.TextXAlignment.Right)
+metaLbl = lbl(card, "int 0/40  ·  ult --  ·  mejor --", 10, 20, 324, 13, 10, C.muted, Enum.Font.Code, 5)
 local progTrack = new("Frame", {
-    Size = UDim2.fromOffset(264, 5), Position = UDim2.fromOffset(10, 37),
+    Size = UDim2.fromOffset(324, 5), Position = UDim2.fromOffset(10, 37),
     BackgroundColor3 = C.track, ZIndex = 5,
 }, card)
 corner(progTrack, 3)
@@ -938,7 +947,7 @@ grad(progFill, C.cyan, C.violet, 0)
 
 -- Telemetría
 teleFrame = new("Frame", {
-    Size = UDim2.fromOffset(284, 26), Position = UDim2.fromOffset(8, 92),
+    Size = UDim2.fromOffset(344, 26), Position = UDim2.fromOffset(8, 92),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.45, ZIndex = 4,
 }, panel)
 corner(teleFrame, 8)
@@ -952,19 +961,19 @@ end
 
 -- Steppers
 local strip = new("Frame", {
-    Size = UDim2.fromOffset(284, 40), Position = UDim2.fromOffset(8, 122),
+    Size = UDim2.fromOffset(344, 40), Position = UDim2.fromOffset(8, 122),
     BackgroundTransparency = 1, ZIndex = 5,
 }, panel)
 
 hold = nil
 local function stepper(parent, x, labelText, key, min, max, step, fmt)
     local g = new("Frame", {
-        Size = UDim2.fromOffset(92, 40), Position = UDim2.fromOffset(x, 0),
+        Size = UDim2.fromOffset(104, 40), Position = UDim2.fromOffset(x, 0),
         BackgroundColor3 = C.surface, BackgroundTransparency = 0.18, ZIndex = 6,
     }, parent)
     corner(g, 8)
-    lbl(g, labelText, 0, 2, 92, 10, 9, C.muted, Enum.Font.GothamBold, 7, Enum.TextXAlignment.Center)
-    local val = lbl(g, "", 24, 13, 44, 24, 12, C.cyan, Enum.Font.Code, 8, Enum.TextXAlignment.Center)
+    lbl(g, labelText, 0, 2, 104, 10, 9, C.muted, Enum.Font.GothamBold, 7, Enum.TextXAlignment.Center)
+    local val = lbl(g, "", 28, 13, 48, 24, 12, C.cyan, Enum.Font.Code, 8, Enum.TextXAlignment.Center)
     local function show() val.Text = string.format(fmt, CFG[key]) end
     local function bump(dir)
         local v = CFG[key] + dir * step
@@ -975,7 +984,7 @@ local function stepper(parent, x, labelText, key, min, max, step, fmt)
         queueSave()
     end
     local minus = btn(g, "-", 2, 13, 22, 24, C.track, C.text, 14, 8)
-    local plus = btn(g, "+", 68, 13, 22, 24, C.track, C.text, 14, 8)
+    local plus = btn(g, "+", 80, 13, 22, 24, C.track, C.text, 14, 8)
     local function hook(b, dir)
         bind(b.MouseButton1Down, function()
             bump(dir)
@@ -991,8 +1000,8 @@ local function stepper(parent, x, labelText, key, min, max, step, fmt)
     return g
 end
 stepper(strip, 0, "INTENTOS", "attempts", 1, 150, 5, "%d")
-stepper(strip, 96, "VELOCIDAD", "speed", 0.25, 4, 0.25, "%.2fx")
-stepper(strip, 192, "ALTURA", "height", 10, 300, 10, "%d")
+stepper(strip, 116, "VELOCIDAD", "speed", 0.25, 4, 0.25, "%.2fx")
+stepper(strip, 232, "ALTURA", "height", 10, 300, 10, "%d")
 
 -- Pestañas
 showTab = function(which)
@@ -1000,17 +1009,21 @@ showTab = function(which)
     tabP.Visible = which == "p"
     tabL.Visible = which == "l"
     tabA.Visible = which == "a"
+    tabArte.Visible = which == "art"
     recolor(btnTabP, which == "p" and C.cyan or C.track)
     recolor(btnTabL, which == "l" and C.violet or C.track)
     recolor(btnTabA, which == "a" and C.blue or C.track)
+    recolor(btnTabArte, which == "art" and C.violet or C.track)
     btnTabP.TextColor3 = which == "p" and C.void or C.muted
     btnTabL.TextColor3 = which == "l" and C.text or C.muted
     btnTabA.TextColor3 = which == "a" and C.text or C.muted
+    btnTabArte.TextColor3 = which == "art" and C.text or C.muted
     queueSave()
 end
-btnTabP = btn(panel, "JUGADOR", 8, 166, 92, 26, C.cyan, C.void, 11, 6, function() showTab("p") end)
-btnTabL = btn(panel, "LUGARES", 104, 166, 92, 26, C.track, C.muted, 11, 6, function() showTab("l") end)
-btnTabA = btn(panel, "AJUSTES", 200, 166, 92, 26, C.track, C.muted, 11, 6, function() showTab("a") end)
+btnTabP = btn(panel, "JUGADOR", 7, 166, 84, 26, C.cyan, C.void, 10, 6, function() showTab("p") end)
+btnTabL = btn(panel, "LUGARES", 94, 166, 84, 26, C.track, C.muted, 10, 6, function() showTab("l") end)
+btnTabA = btn(panel, "AJUSTES", 181, 166, 84, 26, C.track, C.muted, 10, 6, function() showTab("a") end)
+btnTabArte = btn(panel, "ARTE", 268, 166, 84, 26, C.track, C.muted, 10, 6, function() showTab("art") end)
 
 -- ====================== TAB JUGADOR =========================
 tabP = new("Frame", {
@@ -1019,12 +1032,12 @@ tabP = new("Frame", {
 }, panel)
 
 local tchip = new("Frame", {
-    Size = UDim2.fromOffset(284, 22), Position = UDim2.fromOffset(8, 0),
+    Size = UDim2.fromOffset(344, 22), Position = UDim2.fromOffset(8, 0),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.2, ZIndex = 5,
 }, tabP)
 corner(tchip, 7)
-targetLbl = lbl(tchip, "Objetivo: ninguno", 10, 0, 236, 22, 11, C.amber, Enum.Font.GothamBold, 6)
-btn(tchip, "x", 256, 2, 24, 18, C.track, C.muted, 10, 7, function()
+targetLbl = lbl(tchip, "Objetivo: ninguno", 10, 0, 296, 22, 11, C.amber, Enum.Font.GothamBold, 6)
+btn(tchip, "x", 316, 2, 24, 18, C.track, C.muted, 10, 7, function()
     selected = nil
     targetLbl.Text = "Objetivo: ninguno"
     refreshPlayers()
@@ -1033,7 +1046,7 @@ btn(tchip, "x", 256, 2, 24, 18, C.track, C.muted, 10, 7, function()
 end)
 
 searchBox = new("TextBox", {
-    Size = UDim2.fromOffset(284, 26), Position = UDim2.fromOffset(8, 26),
+    Size = UDim2.fromOffset(344, 26), Position = UDim2.fromOffset(8, 26),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.15,
     TextColor3 = C.text, Text = "",
     PlaceholderText = "Buscar jugador...", PlaceholderColor3 = C.muted,
@@ -1044,7 +1057,7 @@ stroke(searchBox, C.line, 1, 0.6)
 pad(searchBox, 10, 10, 0, 0)
 
 playerList = new("ScrollingFrame", {
-    Size = UDim2.fromOffset(284, 112), Position = UDim2.fromOffset(8, 56),
+    Size = UDim2.fromOffset(344, 112), Position = UDim2.fromOffset(8, 56),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.15, BorderSizePixel = 0,
     ScrollBarThickness = 4, ScrollBarImageColor3 = C.cyan, ScrollBarImageTransparency = 0.25,
     ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
@@ -1053,14 +1066,14 @@ playerList = new("ScrollingFrame", {
 corner(playerList, 8)
 stroke(playerList, C.line, 1, 0.6)
 
-primaryBtn = btn(tabP, "INICIAR TP SPAM FALL", 8, 172, 284, 32, C.green, C.void, 13, 6, function()
+primaryBtn = btn(tabP, "INICIAR TP SPAM FALL", 8, 172, 344, 32, C.green, C.void, 13, 6, function()
     if not ready() then return end
     if not selected then setStatus("Elige un jugador primero", "bad") return end
     runTP(playerGetter, selected.Name)
 end)
 grad(primaryBtn, C.green, C.cyan, 0)
 
-velChip = btn(tabP, "VEL LLEGADA: 0", 154, 208, 138, 26, C.track, C.text, 11, 6, function()
+velChip = btn(tabP, "VEL LLEGADA: 0", 206, 208, 138, 26, C.track, C.text, 11, 6, function()
     CFG.landVel = (CFG.landVel == 0) and -60 or 0
     velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel)
     if sliderSync.landVel then sliderSync.landVel() end
@@ -1074,7 +1087,7 @@ tabL = new("Frame", {
 }, panel)
 
 nameBox = new("TextBox", {
-    Size = UDim2.fromOffset(190, 26), Position = UDim2.fromOffset(8, 0),
+    Size = UDim2.fromOffset(230, 26), Position = UDim2.fromOffset(8, 0),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.15,
     TextColor3 = C.text, Text = "",
     PlaceholderText = "Nombre del lugar...", PlaceholderColor3 = C.muted,
@@ -1084,7 +1097,7 @@ corner(nameBox, 8)
 stroke(nameBox, C.line, 1, 0.6)
 pad(nameBox, 10, 10, 0, 0)
 
-btn(tabL, "+ GUARDAR", 202, 0, 90, 26, C.green, C.void, 11, 6, function()
+btn(tabL, "+ GUARDAR", 242, 0, 102, 26, C.green, C.void, 11, 6, function()
     local c, h, hrp = getChar()
     if not hrp then setStatus("Sin personaje para guardar", "bad") return end
     local nm = nameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
@@ -1105,8 +1118,8 @@ btn(tabL, "+ GUARDAR", 202, 0, 90, 26, C.green, C.void, 11, 6, function()
     refreshPlaces()
 end)
 
-placeInfo = lbl(tabL, "0 lugares guardados", 8, 30, 196, 18, 10, C.muted, Enum.Font.Gotham, 5)
-btn(tabL, "LIMPIAR", 212, 28, 80, 20, C.track, C.red, 10, 6, function()
+placeInfo = lbl(tabL, "0 lugares guardados", 8, 30, 236, 18, 10, C.muted, Enum.Font.Gotham, 5)
+btn(tabL, "LIMPIAR", 264, 28, 80, 20, C.track, C.red, 10, 6, function()
     if #places == 0 then return end
     undoBuf = {}
     for i, e in ipairs(places) do undoBuf[i] = {name = e.name, pos = e.pos} end
@@ -1118,7 +1131,7 @@ btn(tabL, "LIMPIAR", 212, 28, 80, 20, C.track, C.red, 10, 6, function()
 end)
 
 placeList = new("ScrollingFrame", {
-    Size = UDim2.fromOffset(284, 150), Position = UDim2.fromOffset(8, 52),
+    Size = UDim2.fromOffset(344, 150), Position = UDim2.fromOffset(8, 52),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.15, BorderSizePixel = 0,
     ScrollBarThickness = 4, ScrollBarImageColor3 = C.violet, ScrollBarImageTransparency = 0.25,
     ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
@@ -1127,12 +1140,12 @@ placeList = new("ScrollingFrame", {
 corner(placeList, 8)
 stroke(placeList, C.line, 1, 0.6)
 
-sortBtn = btn(tabL, "ORDEN: NOMBRE", 8, 206, 138, 26, C.track, C.text, 10, 6, function()
+sortBtn = btn(tabL, "ORDEN: NOMBRE", 8, 206, 164, 26, C.track, C.text, 10, 6, function()
     placeSort = (placeSort == "name") and "dist" or "name"
     sortBtn.Text = "ORDEN: " .. (placeSort == "name" and "NOMBRE" or "DISTANCIA")
     refreshPlaces()
 end)
-nearBtn = btn(tabL, "IR AL MAS CERCANO", 154, 206, 138, 26, C.blue, C.text, 10, 6, function()
+nearBtn = btn(tabL, "IR AL MAS CERCANO", 180, 206, 164, 26, C.blue, C.text, 10, 6, function()
     if undoBuf and os.clock() < undoUntil then
         places = undoBuf
         undoBuf, undoUntil = nil, 0
@@ -1163,7 +1176,7 @@ tabA = new("Frame", {
 }, panel)
 
 cfgScroll = new("ScrollingFrame", {
-    Size = UDim2.fromOffset(284, 236), Position = UDim2.fromOffset(8, 0),
+    Size = UDim2.fromOffset(344, 236), Position = UDim2.fromOffset(8, 0),
     BackgroundColor3 = C.surface, BackgroundTransparency = 0.35, BorderSizePixel = 0,
     ScrollBarThickness = 5, ScrollBarImageColor3 = C.blue, ScrollBarImageTransparency = 0.15,
     ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
@@ -1172,231 +1185,19 @@ cfgScroll = new("ScrollingFrame", {
 corner(cfgScroll, 10)
 stroke(cfgScroll, C.line, 1, 0.55)
 
-syncAll = function()
-    for _, fn in pairs(sliderSync) do pcall(fn) end
-    for _, fn in pairs(quick) do pcall(fn) end
-    if velChip then velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel) end
-    drawTele()
-end
 
-local cy = 6
-local presetRow = new("Frame", {
-    Size = UDim2.fromOffset(272, 26), Position = UDim2.fromOffset(6, cy),
-    BackgroundTransparency = 1, ZIndex = 6,
-}, cfgScroll)
-local presetNames = {"ORIGINAL", "RAPIDO", "TURBO", "PRECISO"}
-local presetCols = {C.cyan, C.green, C.amber, C.violet}
-for i, nm in ipairs(presetNames) do
-    btn(presetRow, nm, (i - 1) * 69, 0, 66, 26, C.track, presetCols[i], 9, 7, function()
-        for k, v in pairs(PRESETS[nm]) do CFG[k] = v end
-        syncAll()
-        queueSave()
-        setStatus("Preset " .. nm .. " aplicado", "ok")
-    end)
-end
-cy = cy + 32
-
-local function slider(labelText, key, min, max, step, fmt, onChange)
-    local row = new("Frame", {
-        Size = UDim2.fromOffset(272, 42), Position = UDim2.fromOffset(6, cy),
-        BackgroundColor3 = C.surface, BackgroundTransparency = 0.15, ZIndex = 6,
-    }, cfgScroll)
-    corner(row, 8)
-    lbl(row, labelText, 10, 3, 170, 15, 11, C.text, Enum.Font.GothamBold, 7)
-    local val = lbl(row, "", 176, 3, 86, 15, 11, C.cyan, Enum.Font.Code, 7, Enum.TextXAlignment.Right)
-
-    local track = new("Frame", {
-        Size = UDim2.fromOffset(252, 6), Position = UDim2.fromOffset(10, 27),
-        BackgroundColor3 = C.track, ZIndex = 7,
-    }, row)
-    corner(track, 3)
-    local fill = new("Frame", {
-        Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.cyan, ZIndex = 8,
-    }, track)
-    corner(fill, 3)
-    grad(fill, C.cyan, C.violet, 0)
-    local knob = new("Frame", {
-        Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = C.text, ZIndex = 9,
-    }, track)
-    corner(knob, 8)
-    stroke(knob, C.violet, 1.5)
-
-    local hit = new("TextButton", {
-        Size = UDim2.fromOffset(272, 26), Position = UDim2.fromOffset(0, 16),
-        BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Active = true, ZIndex = 10,
-    }, row)
-
-    local function show()
-        local v = CFG[key]
-        val.Text = string.format(fmt, v)
-        local f = math.clamp((v - min) / (max - min), 0, 1)
-        fill.Size = UDim2.new(f, 0, 1, 0)
-        knob.Position = UDim2.new(f, 0, 0.5, 0)
-    end
-    local function setFromX(px)
-        local ax = track.AbsolutePosition.X
-        local aw = math.max(1, track.AbsoluteSize.X)
-        local f = math.clamp((px - ax) / aw, 0, 1)
-        local v = min + f * (max - min)
-        v = math.clamp(math.floor(v / step + 0.5) * step, min, max)
-        v = math.floor(v * 1000 + 0.5) / 1000
-        if CFG[key] ~= v then
-            CFG[key] = v
-            show()
-            if quick[key] then quick[key]() end
-            if onChange then onChange(v) end
-            if key == "successDist" or key == "telemetry" then drawTele() end
-            if key == "landVel" and velChip then
-                velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel)
-            end
-            queueSave()
-        end
-    end
-    bind(hit.InputBegan, function(inp)
-        if not isInputActive(inp) then return end
-        if claim(inp, {
-            kind = "slider",
-            onMove = function(p, input) setFromX(input.Position.X) end,
-            onEnd = function() end,
-        }) then
-            setFromX(inp.Position.X)
-            knob.BackgroundColor3 = C.cyan
-        end
-    end)
-    bind(UIS.InputEnded, function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            knob.BackgroundColor3 = C.text
-        end
-    end)
-
-    sliderSync[key] = show
-    show()
-    cy = cy + 46
-    return row
-end
-
-slider("Intentos totales", "attempts", 1, 150, 1, "%d")
-slider("Altura del fall", "height", 10, 300, 5, "%.0f")
-slider("Velocidad de caida", "fallVel", 0, 200, 5, "%.0f")
-slider("Rapidez del TP", "speed", 0.25, 4, 0.05, "%.2fx")
-slider("Frames antes del TP", "preFrames", 1, 12, 1, "%d")
-slider("Frames despues del TP", "postFrames", 1, 20, 1, "%d")
-slider("Espera extra entre intentos", "delayMs", 0, 400, 10, "%.0f ms")
-slider("Offset Y del destino", "offsetY", 0, 20, 1, "%.0f")
-slider("Distancia de exito", "successDist", 5, 120, 1, "%.0f")
-slider("Velocidad al llegar", "landVel", -200, 0, 5, "%.0f")
-slider("Rafaga de TP por intento", "burst", 1, 6, 1, "%d")
-slider("Falls por intento", "fallsPerAttempt", 1, 4, 1, "%d")
-slider("Escala de la interfaz", "uiScale", 0.6, 1.4, 0.05, "%.2fx", function(v)
-    applyScale(v)
-    local x, y = clampPanel(root.AbsolutePosition.X, root.AbsolutePosition.Y)
-    setPanelPos(x, y)
-    updatePeek()
-end)
-slider("Tema (tono HSL)", "hue", 0, 360, 5, "%.0f", function(v)
-    CFG.hue = v
-    THEME.hue = v
-    _G[THEME_KEY] = {hue = v}
-    C = computeColors(v)
-    refreshAccents()
-    updateGlassGradients()
-end)
-
--- Switch estilo MenuUI (pill deslizante)
-local function toggle(labelText, key, onChange)
-    local row = new("Frame", {
-        Size = UDim2.fromOffset(272, 32), Position = UDim2.fromOffset(6, cy),
-        BackgroundColor3 = C.surface, BackgroundTransparency = 0.15, ZIndex = 6,
-    }, cfgScroll)
-    corner(row, 8)
-    lbl(row, labelText, 10, 0, 196, 32, 11, C.text, Enum.Font.GothamBold, 7)
-    local pill = new("TextButton", {
-        Size = UDim2.fromOffset(46, 22), Position = UDim2.fromOffset(214, 5),
-        BackgroundColor3 = C.track, Text = "", AutoButtonColor = false, ZIndex = 7,
-    }, row)
-    corner(pill, 11)
-    local dot = new("Frame", {
-        Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(3, 3),
-        BackgroundColor3 = C.muted, ZIndex = 8,
-    }, pill)
-    corner(dot, 8)
-    local function show()
-        local on = CFG[key]
-        recolor(pill, on and C.green or C.track)
-        tween(dot, 0.14, {Position = UDim2.fromOffset(on and 27 or 3, 3)})
-        dot.BackgroundColor3 = on and C.void or C.muted
-    end
-    bind(pill.MouseButton1Click, function()
-        CFG[key] = not CFG[key]
-        show()
-        if onChange then onChange(CFG[key]) end
-        queueSave()
-    end)
-    sliderSync[key] = show
-    show()
-    cy = cy + 36
-end
-
-toggle("Escalado progresivo de ventanas", "escalate")
-toggle("Mostrar telemetria de distancia", "telemetry", function() drawTele() end)
-toggle("Iman a los bordes (dock)", "snap", function() updatePeek() end)
-
-local actRow = new("Frame", {
-    Size = UDim2.fromOffset(272, 30), Position = UDim2.fromOffset(6, cy),
-    BackgroundTransparency = 1, ZIndex = 6,
-}, cfgScroll)
-btn(actRow, "RESET", 0, 0, 132, 30, C.track, C.amber, 11, 7, function()
-    for k, v in pairs(DEFAULTS) do CFG[k] = v end
-    applyScale(CFG.uiScale)
-    syncAll()
-    queueSave()
-    setStatus("Ajustes restaurados", "ok")
-end)
-btn(actRow, "ALEATORIO", 140, 0, 132, 30, C.track, C.violet, 11, 7, function()
-    local rng = Random.new()
-    CFG.attempts = rng:NextInteger(15, 100)
-    CFG.height = rng:NextInteger(20, 200)
-    CFG.fallVel = rng:NextInteger(30, 160)
-    CFG.speed = math.floor(rng:NextNumber(0.5, 3.5) * 20 + 0.5) / 20
-    CFG.preFrames = rng:NextInteger(1, 6)
-    CFG.postFrames = rng:NextInteger(1, 12)
-    CFG.delayMs = rng:NextInteger(0, 12) * 10
-    CFG.offsetY = rng:NextInteger(0, 10)
-    CFG.successDist = rng:NextInteger(12, 60)
-    CFG.landVel = -rng:NextInteger(0, 12) * 10
-    CFG.burst = rng:NextInteger(1, 4)
-    CFG.fallsPerAttempt = rng:NextInteger(1, 3)
-    CFG.escalate = rng:NextNumber() > 0.5
-    syncAll()
-    queueSave()
-    setStatus("Config aleatoria lista", "ok")
-end)
-cy = cy + 36
-
-local actRow2 = new("Frame", {
-    Size = UDim2.fromOffset(272, 30), Position = UDim2.fromOffset(6, cy),
-    BackgroundTransparency = 1, ZIndex = 6,
-}, cfgScroll)
-btn(actRow2, "COPIAR CFG", 0, 0, 132, 30, C.blue, C.text, 11, 7, function()
-    local txt = HttpService:JSONEncode(CFG)
-    local ok = false
-    if setclipboard then ok = pcall(function() setclipboard(txt) end) end
-    setStatus(ok and "Config copiada al portapapeles" or "Portapapeles no disponible", ok and "ok" or "bad")
-end)
-btn(actRow2, "GUARDAR CFG", 140, 0, 132, 30, C.green, C.void, 11, 7, function()
-    doSave()
-    setStatus("Config guardada en archivo", "ok")
-end)
-cy = cy + 36
-
-local artCard = new("Frame", {Size = UDim2.fromOffset(272, 154), Position = UDim2.fromOffset(6, cy), BackgroundColor3 = C.raise, BackgroundTransparency = 0.12, BorderSizePixel = 0, ZIndex = 6}, cfgScroll)
+-- ====================== TAB ARTE =============================
+tabArte = new("Frame", {
+    Size = UDim2.fromOffset(PW, 240), Position = UDim2.fromOffset(0, 196),
+    BackgroundTransparency = 1, Visible = false, ZIndex = 4,
+}, panel)
+local artCard = new("Frame", {Size = UDim2.fromOffset(344, 208), Position = UDim2.fromOffset(8, 24), BackgroundColor3 = C.raise, BackgroundTransparency = 0.12, BorderSizePixel = 0, ZIndex = 6}, tabArte)
 corner(artCard, 10)
 stroke(artCard, C.violet, 1, 0.35)
-lbl(artCard, "ARTE ASCII ORIGINAL  ·  DESLIZA", 10, 6, 250, 18, 11, C.cyan, Enum.Font.GothamBold, 8)
-local artView = new("ScrollingFrame", {Name="ArtPreview", Position=UDim2.fromOffset(8, 28), Size=UDim2.fromOffset(256, 116), BackgroundColor3=C.void, BackgroundTransparency=0.15, BorderSizePixel=0, ScrollBarThickness=4, CanvasSize=UDim2.fromOffset(720, 1500), ScrollingDirection=Enum.ScrollingDirection.XY, ZIndex=7}, artCard)
+lbl(artCard, "ARTE ASCII  ·  ORIGINAL + 2 DISEÑOS", 10, 6, 320, 18, 11, C.cyan, Enum.Font.GothamBold, 8)
+local artView = new("ScrollingFrame", {Name="ArtPreview", Position=UDim2.fromOffset(8, 28), Size=UDim2.fromOffset(328, 172), BackgroundColor3=C.void, BackgroundTransparency=0.15, BorderSizePixel=0, ScrollBarThickness=4, CanvasSize=UDim2.fromOffset(720, 1950), ScrollingDirection=Enum.ScrollingDirection.XY, ZIndex=7}, artCard)
 corner(artView, 7)
-new("TextLabel", {BackgroundTransparency=1, Position=UDim2.fromOffset(6, 4), Size=UDim2.fromOffset(710, 1450), Font=Enum.Font.Code, TextSize=8, TextXAlignment=Enum.TextXAlignment.Left, TextYAlignment=Enum.TextYAlignment.Top, TextWrapped=false, TextColor3=C.violet, Text=[=[
+new("TextLabel", {BackgroundTransparency=1, Position=UDim2.fromOffset(6, 4), Size=UDim2.fromOffset(710, 1900), Font=Enum.Font.Code, TextSize=9, TextXAlignment=Enum.TextXAlignment.Left, TextYAlignment=Enum.TextYAlignment.Top, TextWrapped=false, TextColor3=C.violet, Text=[=[
                                                                                       #
                                           ####                                           #
                                     #### ##  ##
@@ -1556,10 +1357,251 @@ new("TextLabel", {BackgroundTransparency=1, Position=UDim2.fromOffset(6, 4), Siz
 ##  ##  ## ##   ## ##      ##    ## ## __ ## ##   ## ##   ## 
 ##      ## ##   ##  ######  ######   ######  ######  ##   ## 
                                         ^^
-]=], ZIndex=8}, artView)
-cy = cy + 162
 
-btn(cfgScroll, "RESTAURAR POSICION DE LA INTERFAZ", 6, cy, 272, 30, C.track, C.cyan, 10, 7, function()
+
+ ___       __   ________  ___   _________  _______   ________     
+|\  \     |\  \|\   __  \|\  \ |\___   ___\\  ___ \ |\   __  \    
+\ \  \    \ \  \ \  \|\  \ \  \\|___ \  \_\ \   __/|\ \  \|\  \   
+ \ \  \  __\ \  \ \   __  \ \  \    \ \  \ \ \  \_|/_\ \   _  _\  
+  \ \  \|\__\_\  \ \  \ \  \ \  \____\ \  \ \ \  \_|\ \ \  \\  \| 
+   \ \____________\ \__\ \__\ \_______\ \__\ \ \_______\ \__\\ _\ 
+    \|____________|\|__|\|__|\|_______|\|__|  \|_______|\|__|\|__|
+
+
+
+
+ ___       ________  ___          
+|\  \     |\   __  \|\  \         
+\ \  \    \ \  \|\  \ \  \        
+ \ \  \    \ \  \\\  \ \  \       
+  \ \  \____\ \  \\\  \ \  \____  
+   \ \_______\ \_______\ \_______\
+    \|_______|\|_______|\|_______|
+
+
+
+]=], ZIndex=8}, artView)
+
+syncAll = function()
+    for _, fn in pairs(sliderSync) do pcall(fn) end
+    for _, fn in pairs(quick) do pcall(fn) end
+    if velChip then velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel) end
+    drawTele()
+end
+
+local cy = 6
+local presetRow = new("Frame", {
+    Size = UDim2.fromOffset(332, 26), Position = UDim2.fromOffset(6, cy),
+    BackgroundTransparency = 1, ZIndex = 6,
+}, cfgScroll)
+local presetNames = {"ORIGINAL", "RAPIDO", "TURBO", "PRECISO"}
+local presetCols = {C.cyan, C.green, C.amber, C.violet}
+for i, nm in ipairs(presetNames) do
+    btn(presetRow, nm, (i - 1) * 83, 0, 80, 26, C.track, presetCols[i], 9, 7, function()
+        for k, v in pairs(PRESETS[nm]) do CFG[k] = v end
+        syncAll()
+        queueSave()
+        setStatus("Preset " .. nm .. " aplicado", "ok")
+    end)
+end
+cy = cy + 32
+
+local function slider(labelText, key, min, max, step, fmt, onChange)
+    local row = new("Frame", {
+        Size = UDim2.fromOffset(332, 42), Position = UDim2.fromOffset(6, cy),
+        BackgroundColor3 = C.surface, BackgroundTransparency = 0.15, ZIndex = 6,
+    }, cfgScroll)
+    corner(row, 8)
+    lbl(row, labelText, 10, 3, 170, 15, 11, C.text, Enum.Font.GothamBold, 7)
+    local val = lbl(row, "", 176, 3, 86, 15, 11, C.cyan, Enum.Font.Code, 7, Enum.TextXAlignment.Right)
+
+    local track = new("Frame", {
+        Size = UDim2.fromOffset(252, 6), Position = UDim2.fromOffset(10, 27),
+        BackgroundColor3 = C.track, ZIndex = 7,
+    }, row)
+    corner(track, 3)
+    local fill = new("Frame", {
+        Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.cyan, ZIndex = 8,
+    }, track)
+    corner(fill, 3)
+    grad(fill, C.cyan, C.violet, 0)
+    local knob = new("Frame", {
+        Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = C.text, ZIndex = 9,
+    }, track)
+    corner(knob, 8)
+    stroke(knob, C.violet, 1.5)
+
+    local hit = new("TextButton", {
+        Size = UDim2.fromOffset(332, 26), Position = UDim2.fromOffset(0, 16),
+        BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Active = true, ZIndex = 10,
+    }, row)
+
+    local function show()
+        local v = CFG[key]
+        val.Text = string.format(fmt, v)
+        local f = math.clamp((v - min) / (max - min), 0, 1)
+        fill.Size = UDim2.new(f, 0, 1, 0)
+        knob.Position = UDim2.new(f, 0, 0.5, 0)
+    end
+    local function setFromX(px)
+        local ax = track.AbsolutePosition.X
+        local aw = math.max(1, track.AbsoluteSize.X)
+        local f = math.clamp((px - ax) / aw, 0, 1)
+        local v = min + f * (max - min)
+        v = math.clamp(math.floor(v / step + 0.5) * step, min, max)
+        v = math.floor(v * 1000 + 0.5) / 1000
+        if CFG[key] ~= v then
+            CFG[key] = v
+            show()
+            if quick[key] then quick[key]() end
+            if onChange then onChange(v) end
+            if key == "successDist" or key == "telemetry" then drawTele() end
+            if key == "landVel" and velChip then
+                velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel)
+            end
+            queueSave()
+        end
+    end
+    bind(hit.InputBegan, function(inp)
+        if not isInputActive(inp) then return end
+        if claim(inp, {
+            kind = "slider",
+            onMove = function(p, input) setFromX(input.Position.X) end,
+            onEnd = function() end,
+        }) then
+            setFromX(inp.Position.X)
+            knob.BackgroundColor3 = C.cyan
+        end
+    end)
+    bind(UIS.InputEnded, function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            knob.BackgroundColor3 = C.text
+        end
+    end)
+
+    sliderSync[key] = show
+    show()
+    cy = cy + 46
+    return row
+end
+
+slider("Intentos totales", "attempts", 1, 150, 1, "%d")
+slider("Altura del fall", "height", 10, 300, 5, "%.0f")
+slider("Velocidad de caida", "fallVel", 0, 200, 5, "%.0f")
+slider("Rapidez del TP", "speed", 0.25, 4, 0.05, "%.2fx")
+slider("Frames antes del TP", "preFrames", 1, 12, 1, "%d")
+slider("Frames despues del TP", "postFrames", 1, 20, 1, "%d")
+slider("Espera extra entre intentos", "delayMs", 0, 400, 10, "%.0f ms")
+slider("Offset Y del destino", "offsetY", 0, 20, 1, "%.0f")
+slider("Distancia de exito", "successDist", 5, 120, 1, "%.0f")
+slider("Velocidad al llegar", "landVel", -200, 0, 5, "%.0f")
+slider("Rafaga de TP por intento", "burst", 1, 6, 1, "%d")
+slider("Falls por intento", "fallsPerAttempt", 1, 4, 1, "%d")
+slider("Escala de la interfaz", "uiScale", 0.6, 1.4, 0.05, "%.2fx", function(v)
+    applyScale(v)
+    local x, y = clampPanel(root.AbsolutePosition.X, root.AbsolutePosition.Y)
+    setPanelPos(x, y)
+    updatePeek()
+end)
+slider("Tema (tono HSL)", "hue", 0, 360, 5, "%.0f", function(v)
+    CFG.hue = v
+    THEME.hue = v
+    _G[THEME_KEY] = {hue = v}
+    C = computeColors(v)
+    refreshAccents()
+    updateGlassGradients()
+end)
+
+-- Switch estilo MenuUI (pill deslizante)
+local function toggle(labelText, key, onChange)
+    local row = new("Frame", {
+        Size = UDim2.fromOffset(332, 32), Position = UDim2.fromOffset(6, cy),
+        BackgroundColor3 = C.surface, BackgroundTransparency = 0.15, ZIndex = 6,
+    }, cfgScroll)
+    corner(row, 8)
+    lbl(row, labelText, 10, 0, 196, 32, 11, C.text, Enum.Font.GothamBold, 7)
+    local pill = new("TextButton", {
+        Size = UDim2.fromOffset(46, 22), Position = UDim2.fromOffset(214, 5),
+        BackgroundColor3 = C.track, Text = "", AutoButtonColor = false, ZIndex = 7,
+    }, row)
+    corner(pill, 11)
+    local dot = new("Frame", {
+        Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(3, 3),
+        BackgroundColor3 = C.muted, ZIndex = 8,
+    }, pill)
+    corner(dot, 8)
+    local function show()
+        local on = CFG[key]
+        recolor(pill, on and C.green or C.track)
+        tween(dot, 0.14, {Position = UDim2.fromOffset(on and 27 or 3, 3)})
+        dot.BackgroundColor3 = on and C.void or C.muted
+    end
+    bind(pill.MouseButton1Click, function()
+        CFG[key] = not CFG[key]
+        show()
+        if onChange then onChange(CFG[key]) end
+        queueSave()
+    end)
+    sliderSync[key] = show
+    show()
+    cy = cy + 36
+end
+
+toggle("Escalado progresivo de ventanas", "escalate")
+toggle("Mostrar telemetria de distancia", "telemetry", function() drawTele() end)
+toggle("Iman a los bordes (dock)", "snap", function() updatePeek() end)
+
+local actRow = new("Frame", {
+    Size = UDim2.fromOffset(332, 30), Position = UDim2.fromOffset(6, cy),
+    BackgroundTransparency = 1, ZIndex = 6,
+}, cfgScroll)
+btn(actRow, "RESET", 0, 0, 162, 30, C.track, C.amber, 11, 7, function()
+    for k, v in pairs(DEFAULTS) do CFG[k] = v end
+    applyScale(CFG.uiScale)
+    syncAll()
+    queueSave()
+    setStatus("Ajustes restaurados", "ok")
+end)
+btn(actRow, "ALEATORIO", 170, 0, 162, 30, C.track, C.violet, 11, 7, function()
+    local rng = Random.new()
+    CFG.attempts = rng:NextInteger(15, 100)
+    CFG.height = rng:NextInteger(20, 200)
+    CFG.fallVel = rng:NextInteger(30, 160)
+    CFG.speed = math.floor(rng:NextNumber(0.5, 3.5) * 20 + 0.5) / 20
+    CFG.preFrames = rng:NextInteger(1, 6)
+    CFG.postFrames = rng:NextInteger(1, 12)
+    CFG.delayMs = rng:NextInteger(0, 12) * 10
+    CFG.offsetY = rng:NextInteger(0, 10)
+    CFG.successDist = rng:NextInteger(12, 60)
+    CFG.landVel = -rng:NextInteger(0, 12) * 10
+    CFG.burst = rng:NextInteger(1, 4)
+    CFG.fallsPerAttempt = rng:NextInteger(1, 3)
+    CFG.escalate = rng:NextNumber() > 0.5
+    syncAll()
+    queueSave()
+    setStatus("Config aleatoria lista", "ok")
+end)
+cy = cy + 36
+
+local actRow2 = new("Frame", {
+    Size = UDim2.fromOffset(332, 30), Position = UDim2.fromOffset(6, cy),
+    BackgroundTransparency = 1, ZIndex = 6,
+}, cfgScroll)
+btn(actRow2, "COPIAR CFG", 0, 0, 162, 30, C.blue, C.text, 11, 7, function()
+    local txt = HttpService:JSONEncode(CFG)
+    local ok = false
+    if setclipboard then ok = pcall(function() setclipboard(txt) end) end
+    setStatus(ok and "Config copiada al portapapeles" or "Portapapeles no disponible", ok and "ok" or "bad")
+end)
+btn(actRow2, "GUARDAR CFG", 170, 0, 162, 30, C.green, C.void, 11, 7, function()
+    doSave()
+    setStatus("Config guardada en archivo", "ok")
+end)
+cy = cy + 36
+
+
+btn(cfgScroll, "RESTAURAR POSICION DE LA INTERFAZ", 6, cy, 332, 30, C.track, C.cyan, 10, 7, function()
     docked = nil
     peekBtn.Visible = false
     applyScale(CFG.uiScale)
@@ -2540,7 +2582,7 @@ prox = new("Frame", {
 }, gui)
 corner(prox, 14)
 animatedGlassStroke(prox, 1.4)
-local proxName = lbl(prox, "", 10, 6, 220, 16, 12, C.text, Enum.Font.GothamBold, 31)
+local proxName = lbl(prox, "", 10, 6, 220, 28, 12, C.text, Enum.Font.GothamBold, 31)
 proxName.Active = true
 local function clampProx(x, y)
     local vp = viewport()
@@ -2928,7 +2970,7 @@ task.defer(function()
     CAOS.cRoot.Position = UDim2.fromOffset(cx, cy)
 end)
 
-showTab(currentTab == "l" and "l" or currentTab == "a" and "a" or "p")
+showTab(currentTab == "l" and "l" or currentTab == "a" and "a" or currentTab == "art" and "art" or "p")
 syncAll()
 refreshPlayers()
 refreshVic()
