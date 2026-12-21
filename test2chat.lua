@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA hub: Inicio, Misc, Ajustes, Contribuidores + ventanas TP y Caos
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA hub: Inicio, Misc, Ajustes, Contribuidores + ventanas TP, Caos y Autofarm
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -47,7 +47,7 @@ local mode, currentTab, isOpen = "pc", "home", false
 local UI = {}
 local white, black = Color3.new(1,1,1), Color3.new(0,0,0)
 local F = { reg=Enum.Font.GothamMedium, bold=Enum.Font.GothamBold, black=Enum.Font.GothamBlack }
-local GLYPH = { home="H", misc="M", set="S", art="A", x="X", menu="=", bolt="!" }
+local GLYPH = { home="H", misc="M", set="A", art="C", x="X", menu="P", bolt="P" }
 local DEVICE_NAMES = { phone="Telefono", tablet="Tablet", pc="PC", console="Consola" }
 
 -- API para modulos (TP, Caos, Autofarm...): PIA.registerModule{id,title,desc,set=function(on),isOpen=function,destroy=function}
@@ -751,18 +751,37 @@ local blackGui = new("ScreenGui",{Name="PIA_Black",ResetOnSpawn=false,IgnoreGuiI
 new("Frame",{BackgroundColor3=black,BorderSizePixel=0,Size=UDim2.fromScale(1,1)},blackGui)
 local blackBtn = new("TextButton",{Text="MOSTRAR PANTALLA",AutoButtonColor=false,AnchorPoint=Vector2.new(.5,1),Position=UDim2.new(.5,0,.96,0),Size=UDim2.fromOffset(200,40),BackgroundColor3=Color3.fromRGB(30,30,34),TextColor3=white,Font=F.bold,TextSize=14,BorderSizePixel=0,ZIndex=2},blackGui)
 corner(blackBtn,8)
+local blackText = new("TextLabel",{BackgroundTransparency=1,AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.42),Size=UDim2.new(.9,0,0,70),Text="",TextColor3=Color3.fromRGB(200,200,210),Font=F.bold,TextSize=18,TextWrapped=true,Visible=false,ZIndex=2},blackGui)
 local blackOn = false
+UI.tpBlackOn = false
+-- overlay negro para el TP (solo cubre; no toca el render 3D ni cierra el panel)
+function UI.tpBlack(v, txt)
+    UI.tpBlackOn = v
+    blackGui.Enabled = v or blackOn
+    blackText.Visible = v
+    if txt then blackText.Text = txt end
+end
 local function apply3d()
     pcall(function() RunService:Set3dRenderingEnabled(not (blackOn and S.no3d)) end)
 end
 local function setBlack(v)
     blackOn = v
-    blackGui.Enabled = v
+    blackGui.Enabled = v or UI.tpBlackOn
     apply3d()
-    if v and UI.close then UI.close() end
+    if v then
+        UI.wasOpen = UI.isOpen and UI.isOpen() or false
+        if UI.close then UI.close() end
+    else
+        if UI.wasOpen and UI.open then UI.open()
+        elseif UI.menuBtn then UI.menuBtn.Visible = true end
+    end
     if UI.blackSw then UI.blackSw.set(v) end
 end
-blackBtn.Activated:Connect(function() setBlack(false) end)
+blackBtn.Activated:Connect(function()
+    UI.tpBlackOn = false
+    blackText.Visible = false
+    setBlack(false)
+end)
 
 -- ===== Inicio =====
 local modBox
@@ -1152,6 +1171,9 @@ local function close()
     end)
 end
 UI.close = close
+UI.open = open
+UI.isOpen = function() return isOpen end
+UI.menuBtn = menuBtn
 closeBtn.Activated:Connect(close)
 menuBtn.Activated:Connect(open)
 
@@ -1335,6 +1357,7 @@ end)
         preFrames = 1, postFrames = 3, delayMs = 0, offsetY = 4,
         successDist = 30, landVel = 0, burst = 1, fallsPerAttempt = 1,
         escalate = true, telemetry = true,
+        mode = "spam", rounds = 12, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, blackTP = true,
     }
     local PRESETS = {
         ORIGINAL = {attempts = 40, height = 80, fallVel = 60, speed = 1.0, preFrames = 1, postFrames = 3,
@@ -1462,7 +1485,7 @@ end)
         return math.max(1, math.floor(base / math.max(.1, CF.speed) + .5))
     end
 
-    local function runTP(getPos, tag)
+    local function runClassic(getPos, tag)
         if running then setStatus("Ya hay un TP en curso", "run") return false end
         if not getPos() then setStatus("Destino no disponible", "bad") return false end
         running, cancel = true, false
@@ -1537,6 +1560,113 @@ end)
         if stopBtn then stopBtn.Visible = false end
         return success
     end
+
+
+    -- Detecta si el personaje ya se puede mover: el juego lo "stunea" ~3 s tras subir (sin remoto, observado por el usuario).
+    -- Se camina un instante y se mide cuanto se desplazo; CF.freeMove es el umbral (SIN CALIBRAR).
+    local function probe_free(h, hrp)
+        local p0 = hrp.Position
+        local t0 = os.clock()
+        while os.clock() - t0 < .25 do
+            h:Move(Vector3.new(0, 0, -1), false)
+            RunService.Heartbeat:Wait()
+        end
+        h:Move(Vector3.zero, false)
+        local p1 = hrp.Position
+        return Vector3.new(p1.X - p0.X, 0, p1.Z - p0.Z).Magnitude > CF.freeMove
+    end
+
+    -- Modo SPAM: sube, hace TP al destino cada frame (en el aire hasta llegar o skyMax, y luego spamSecs mas),
+    -- verifica; si falla camina hasta desanclar y repite. La pantalla negra se quita siempre al terminar.
+    local function runSpam(getPos, tag)
+        if running then setStatus("Ya hay un TP en curso", "run") return false end
+        if not getPos() then setStatus("Destino no disponible", "bad") return false end
+        running, cancel = true, false
+        bestDist, lastDist, runAttempt = math.huge, math.huge, 0
+        runT0 = os.clock()
+        tele = {}
+        drawTele()
+        if stopBtn then stopBtn.Visible = true end
+        setStatus("SPAM -> " .. tostring(tag), "run")
+        local success = false
+        local ok, err = pcall(function()
+            for round = 1, CF.rounds do
+                if not alive() or cancel then return end
+                runAttempt = round
+                local c, h, hrp = getChar()
+                if not (c and h and hrp) or h.Health <= 0 then return end
+                if CF.blackTP and UI.tpBlack then UI.tpBlack(true, string.format("TP %s\nronda %d/%d", tostring(tag), round, CF.rounds)) end
+                if round > 1 then
+                    local t0 = os.clock()
+                    while os.clock() - t0 < CF.walkWait do
+                        if cancel or not alive() then return end
+                        local _, h2, hrp2 = getChar()
+                        if not (h2 and hrp2) or h2.Health <= 0 then return end
+                        setStatus(string.format("Ronda %d/%d | esperando desanclar...", round, CF.rounds), "run")
+                        if probe_free(h2, hrp2) then break end
+                    end
+                    c, h, hrp = getChar()
+                    if not hrp then return end
+                end
+                pcall(function() c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CF.height, 0))) end)
+                hrp.AssemblyLinearVelocity = Vector3.new(0, -CF.fallVel, 0)
+                local tStart, phaseB, lastPush = os.clock(), nil, 0
+                local dest
+                while true do
+                    if cancel or not alive() then return end
+                    local ch2, h3, hrp3 = getChar()
+                    if not (h3 and hrp3) or h3.Health <= 0 then return end
+                    local tp2 = getPos()
+                    if not tp2 then return end
+                    dest = tp2 + Vector3.new(0, CF.offsetY, 0)
+                    local cf = CFrame.new(dest)
+                    pcall(function() ch2:PivotTo(cf) end)
+                    hrp3.CFrame = cf
+                    hrp3.AssemblyLinearVelocity = Vector3.new(0, CF.landVel, 0)
+                    hrp3.AssemblyAngularVelocity = Vector3.zero
+                    RunService.Heartbeat:Wait()
+                    local d = (hrp3.Position - dest).Magnitude
+                    lastDist = d
+                    if d < bestDist then bestDist = d end
+                    local now = os.clock()
+                    if now - lastPush >= .1 then
+                        lastPush = now
+                        tele[#tele+1] = d
+                        while #tele > 28 do table.remove(tele, 1) end
+                        drawTele()
+                        if CF.blackTP and UI.tpBlackOn then UI.tpBlack(true, string.format("TP %s\nronda %d/%d · dist %s", tostring(tag), round, CF.rounds, fmtDist(d))) end
+                    end
+                    setStatus(string.format("Ronda %d/%d | dist %s", round, CF.rounds, fmtDist(d)), "run")
+                    if not phaseB and (d < CF.successDist or now - tStart >= CF.skyMax) then phaseB = now end
+                    if phaseB and now - phaseB >= CF.spamSecs then break end
+                end
+                local _, _, hrp4 = getChar()
+                if hrp4 and dest and (hrp4.Position - dest).Magnitude < CF.successDist then
+                    success = true
+                    lastDist = (hrp4.Position - dest).Magnitude
+                    return
+                end
+            end
+        end)
+        if CF.blackTP and UI.tpBlack then UI.tpBlack(false) end
+        local elapsed = os.clock() - runT0
+        if not ok then setStatus("Error: " .. tostring(err), "bad")
+        elseif cancel then setStatus("TP cancelado · ronda " .. runAttempt, "bad")
+        elseif success then setStatus(string.format("TP EXITOSO (dist %s)", fmtDist(lastDist)), "ok")
+        else setStatus(string.format("TP FALLIDO (mejor %s)", fmtDist(bestDist)), "bad") end
+        if metaLbl then
+            metaLbl.Text = string.format("ronda %d/%d  ·  ult %s  ·  mejor %s  ·  %.1fs", runAttempt, CF.rounds, fmtDist(lastDist), fmtDist(bestDist), elapsed)
+        end
+        if progFill then tween(progFill, .2, {Size = UDim2.fromScale(success and 1 or math.clamp(runAttempt / math.max(1, CF.rounds), 0, 1), 1)}) end
+        running = false
+        if stopBtn then stopBtn.Visible = false end
+        return success
+    end
+    local function runTP(getPos, tag)
+        if CF.mode == "spam" then return runSpam(getPos, tag) end
+        return runClassic(getPos, tag)
+    end
+    PIA.tp = { runTP = runTP, cfg = CF, getChar = getChar }
 
     task.spawn(function()
         while alive() do
@@ -1672,18 +1802,20 @@ end)
         end)
         searchBox = textBox(p, "Buscar jugador...", 2)
         playerList = scrollList(p, 132, 3)
+        local mh = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=4},p)
+        Segmented(mh,{{"spam","Spam TP"},{"fall","Fall clasico"}},CF.mode,function(id) CF.mode = id queueSave() end)
         local go = Button(p,"INICIAR TP SPAM FALL",{prim=true,size=UDim2.new(1,0,0,36)},function()
             if not ready() then return end
             if not selected then setStatus("Elige un jugador primero", "bad") return end
             task.spawn(runTP, getTargetPos, selected.Name)
         end)
-        go.LayoutOrder = 4
+        go.LayoutOrder = 5
         local vb, vl = Button(p,"VEL LLEGADA: 0",{size=UDim2.new(1,0,0,30)},function()
             CF.landVel = (CF.landVel == 0) and -60 or 0
             if syncers.landVel then syncers.landVel() end
             queueSave()
         end)
-        vb.LayoutOrder = 5
+        vb.LayoutOrder = 6
         velLbl = vl
     end
 
@@ -1810,9 +1942,15 @@ end)
         cfgSlider("Velocidad al llegar", "landVel", -200, 0, 5, "%.0f")
         cfgSlider("Rafaga de TP por intento", "burst", 1, 6, 1, "%d")
         cfgSlider("Falls por intento", "fallsPerAttempt", 1, 4, 1, "%d")
+        cfgSlider("Spam: rondas maximas", "rounds", 1, 40, 1, "%d")
+        cfgSlider("Spam: segundos extra al llegar", "spamSecs", .5, 8, .5, "%.1f s")
+        cfgSlider("Spam: maximo en el aire", "skyMax", .5, 5, .5, "%.1f s")
+        cfgSlider("Esperar a desanclar (max)", "walkWait", 1, 15, 1, "%d s")
+        cfgSlider("Umbral de movimiento (sin calibrar)", "freeMove", .5, 6, .5, "%.1f")
         local r2 = rows(p)
         r2.LayoutOrder = 3
         swSet.escalate = switchRow(r2, "Escalado progresivo de ventanas", nil, CF.escalate, function(v) CF.escalate = v queueSave() end)
+        swSet.blackTP = switchRow(r2, "Pantalla negra durante el TP spam", "Se quita al verificar, cancelar o morir", CF.blackTP, function(v) CF.blackTP = v queueSave() end)
         swSet.telemetry = switchRow(r2, "Mostrar telemetria de distancia", nil, CF.telemetry, function(v) CF.telemetry = v drawTele() queueSave() end)
         local act = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=4},p)
         new("UIGridLayout",{CellSize=UDim2.new(.5,-3,0,30),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},act)
@@ -1947,8 +2085,8 @@ end)
             acc = 0
             timeLbl.Text = string.format("%.1fs", running and (os.clock() - runT0) or 0)
             if running then
-                metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s", runAttempt, CF.attempts, fmtDist(lastDist), fmtDist(bestDist))
-                progFill.Size = UDim2.fromScale(math.clamp(runAttempt / math.max(1, CF.attempts), 0, 1), 1)
+                metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s", runAttempt, (CF.mode == "spam" and CF.rounds or CF.attempts), fmtDist(lastDist), fmtDist(bestDist))
+                progFill.Size = UDim2.fromScale(math.clamp(runAttempt / math.max(1, (CF.mode == "spam" and CF.rounds or CF.attempts)), 0, 1), 1)
             end
             if undoBuf and os.clock() < undoUntil then
                 if nearLbl.Text ~= "DESHACER" then nearLbl.Text = "DESHACER" end
@@ -2028,6 +2166,12 @@ end)()
         firePercent = 15,  -- % de HP al que el carro prende fuego (sin verificar)
         sitTries = 4,
         carsFolder = "Workspace.Vehicles", -- si no existe, se escanea todo workspace (sin verificar)
+        safePos = Vector3.new(1255, 42, 1704), -- zona de trabajo dada por el usuario (21-dic-2026); sin verificar en juego
+        scanRange = 1e6, afterAnchorWait = 2.2,
+        meleeName = "Machete",
+        swingCombo = {1, 2},  -- el 2o argumento de Swing aparece como 1 y 2 en las capturas; significado sin verificar
+        swingInterval = .3,   -- SIN CALIBRAR
+        meleeMaxSwings = 400, meleeNoProgress = 25,
     }
     local busy, cancelSeq = false, false
     local logLines, logBox = {}, nil
@@ -2318,35 +2462,131 @@ end)()
         log("ROBAR " .. car.Name .. " = " .. tostring(ok))
         busy = false
     end
+    -- GUARDAR: solo envia el remoto (sin subirse ni hacer TP). Argumentos sin verificar: V con la silla real del carro;
+    -- si el carro sigue ahi tras 1.2 s, repite con el Seat vacio que usaba Omekase v5.
     local function shopCar(car)
-        if busy or not ready() then return end
         car = car or carOfSeat() or nearestCar(60, false)
-        if not car or not car.Parent then log("TIENDA: sin carro") return end
-        busy = true
-        log("TIENDA " .. car.Name .. " · montando primero")
-        local seatedOk = seated(select(2, getChar()), findSeat(car)) or grabSeat(car)
-        if not seatedOk then log("TIENDA: no logre montar") busy = false return end
-        task.wait(.45)
-        for i = 1, 3 do
+        if not car or not car.Parent then log("GUARDAR: sin carro") return end
+        local seat = findSeat(car)
+        log("GUARDAR " .. car.Name .. " (solo remoto)")
+        interact(seat or Instance.new("Seat"), "V")
+        task.wait(1.2)
+        if car.Parent and car:IsDescendantOf(workspace) then
+            log("GUARDAR: el carro sigue, repito con Seat vacio")
             interact(Instance.new("Seat"), "V")
-            log("TIENDA: V enviado " .. i)
-            task.wait(.45)
+        else
+            log("GUARDAR: el carro ya no esta")
         end
-        task.wait(.3)
-        log("TIENDA: bajando")
-        unsit()
-        log("TIENDA " .. car.Name .. " terminado")
-        busy = false
     end
+
+    -- Melee: Melee.Remotes.Swing:FireServer(tool, combo, {{parte, vector}})  (capturas del usuario)
+    local function meleeTool()
+        local c = pl.Character
+        local t = c and c:FindFirstChild(K.meleeName)
+        if t and t:IsA("Tool") then return t end
+        local bp = pl:FindFirstChildOfClass("Backpack")
+        t = bp and bp:FindFirstChild(K.meleeName)
+        if t and t:IsA("Tool") then
+            local _, h = getChar()
+            if h then pcall(function() h:EquipTool(t) end) task.wait(.15) end
+            return t
+        end
+        return nil
+    end
+    local swingRemote
+    local function swingAt(tool, combo, part)
+        if not swingRemote then
+            local m = RS:FindFirstChild("Melee")
+            local r = m and m:FindFirstChild("Remotes")
+            swingRemote = r and r:FindFirstChild("Swing")
+        end
+        if not swingRemote then return false end
+        local p = part.Position
+        return pcall(function() swingRemote:FireServer(tool, combo, {{part, vector.create(p.X, p.Y, p.Z)}}) end)
+    end
+    local function carParts(car)
+        local out = {}
+        for _, d in ipairs((car:FindFirstChild("Body") or car):GetDescendants()) do
+            if d:IsA("BasePart") then out[#out+1] = d end
+        end
+        return out
+    end
+    local function meleeToFire(car)
+        local tool = meleeTool()
+        if not tool then log("MELEE: sin " .. K.meleeName) return false end
+        local parts = carParts(car)
+        if #parts == 0 then log("MELEE: carro sin partes") return false end
+        local maxHP = math.max(K.carMaxHP, health(car) or 0)
+        local target = maxHP * K.firePercent / 100
+        local r0 = carRoot(car)
+        if r0 then rawTP(r0.Position + Vector3.new(4, 3, 0)) end
+        log(string.format("MELEE hasta <= %.0f con %s", target, tool.Name))
+        local lastHP, noProg = health(car), 0
+        for n = 1, K.meleeMaxSwings do
+            if cancelSeq or not car.Parent then log("MELEE: cancelado") return false end
+            local hp = health(car)
+            if hp and hp <= target then log("MELEE: FUEGO hp=" .. hp) return true end
+            if hp then
+                if lastHP and hp >= lastHP then noProg += 1 else noProg = 0 end
+                lastHP = hp
+                if noProg >= K.meleeNoProgress then log("MELEE: sin efecto tras " .. noProg .. " golpes (rango o remoto?)") return false end
+            end
+            swingAt(tool, K.swingCombo[(n - 1) % #K.swingCombo + 1], parts[(n - 1) % #parts + 1])
+            task.wait(K.swingInterval)
+        end
+        return false
+    end
+    PIA.melee = { tool = meleeTool, swing = swingAt, parts = carParts }
+    PIA.cars = { list = listCars, noDriver = noDriver, root = carRoot }
+
+    local function fall_tp(dest, tag, tries)
+        local api = PIA.tp
+        if not api then log("modulo TP no cargado") return false end
+        for i = 1, tries or 3 do
+            if api.runTP(function() return dest end, tag) then
+                local _, _, hrp = getChar()
+                if hrp and (hrp.Position - dest).Magnitude <= api.cfg.successDist * 1.5 then
+                    log("TP " .. tag .. " verificado")
+                    return true
+                end
+            end
+            if cancelSeq then return false end
+            log("TP " .. tag .. " reintento " .. i)
+            task.wait(.5)
+        end
+        return false
+    end
+
+    -- DANO: fall/spam TP a la zona -> agarrar carro -> enderezar -> daño (melee si hay Machete, si no choque) hasta fuego
     local function damageCar()
         if busy or not ready() then return end
-        local c = carOfSeat() or nearestCar(600, false)
-        if not c then log("DANO: sin carro") return end
-        local _, _, hrp = getChar()
-        if not hrp then return end
         busy, cancelSeq = true, false
-        local axis = straightAxis(c)
-        crashToFire(c, hrp.Position, axis and axis.dir or nil)
+        local ok, err = pcall(function()
+            local car = carOfSeat() or nearestCar(K.scanRange, true) or nearestCar(K.scanRange, false)
+            if not car then log("DANO: sin carro") return end
+            log("=== DANO: " .. car.Name .. " ===")
+            if not unsit() then log("DANO: no logre bajarme") return end
+            log("1/5 TP a la zona")
+            if not fall_tp(K.safePos, "zona") then log("DANO: no llegue a la zona") return end
+            task.wait(.4)
+            log("2/5 agarrando carro")
+            if not bringToAnchor(car, K.safePos) then log("DANO: no agarre el carro") return end
+            task.wait(K.afterAnchorWait)
+            log("3/5 enderezando")
+            local axis = straightAxis(car)
+            task.wait(.25)
+            log("4/5 daño")
+            local done
+            if pl.Character and (pl.Character:FindFirstChild(K.meleeName) or (pl:FindFirstChildOfClass("Backpack") and pl.Backpack:FindFirstChild(K.meleeName))) then
+                unsit()
+                done = meleeToFire(car)
+            else
+                done = crashToFire(car, K.safePos, axis and axis.dir or nil)
+            end
+            log("5/5 " .. (done and "carro en fuego" or "no llego al objetivo"))
+            unsit()
+        end)
+        if not ok then log("DANO error: " .. tostring(err)) end
         busy = false
     end
     -- ESCAPE CERRADO: solo con un carro que tenga a alguien sentado o este libre (asumido desbloqueado, sin verificar)
@@ -2438,8 +2678,8 @@ end)()
         label(pRob,"Filtra solo carros con la silla de manejo vacia.",11,F.reg,.28,{LayoutOrder=4})
     end
     do
-        Button(pCar,"DANO CHOQUE",{prim=true,size=UDim2.new(1,0,0,34)},function() task.spawn(damageCar) end).LayoutOrder = 1
-        label(pCar,"Endereza el carro antes de golpear.",11,F.reg,.28,{LayoutOrder=2})
+        Button(pCar,"DANO EN ZONA",{prim=true,size=UDim2.new(1,0,0,34)},function() task.spawn(damageCar) end).LayoutOrder = 1
+        label(pCar,"TP a 1255,42,1704, agarra el carro, lo endereza y lo daña hasta el " .. K.firePercent .. "%. Usa el Machete si lo tienes; si no, choque.",11,F.reg,.28,{LayoutOrder=2})
         Button(pCar,"ESCAPE CERRADO",{size=UDim2.new(1,0,0,32)},function() task.spawn(escape) end).LayoutOrder = 3
         label(pCar,"Prueba los 3 carros mas cercanos que tengan a alguien sentado o esten libres.",11,F.reg,.28,{LayoutOrder=4})
         Button(pCar,"CAR SPEED (HUB)",{size=UDim2.new(1,0,0,32)},function()
@@ -2594,6 +2834,262 @@ end)()
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() cancelSeq = true setHighlight(nil) end,
+    }
+end)()
+
+-- ===== Modulo AUTOFARM: impresoras (Printer Fix v3 corregido) + golpes en coordenada =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local RS = game:GetService("ReplicatedStorage")
+    local K = {
+        maxPrinters = 3,
+        giveUpCycles = 3,                      -- ciclos sin poder completar las 3 antes de seguir con las que hay
+        cycle = 4,
+        farmPos = Vector3.new(2671, -3, 1944), -- confirmado por el usuario (lugar "secreto")
+        farmRadius = 80,                       -- SIN CALIBRAR
+        farmInterval = .3,                     -- SIN CALIBRAR
+        meleeName = "Machete",
+        swingCombo = {1, 2},                   -- significado del 2o argumento sin verificar
+    }
+    local Events, Buy, DropTool, Interact, Notif, PlaceRemote
+    do
+        local ok, ev = pcall(function() return RS:WaitForChild("Events", 10) end)
+        Events = ok and ev or nil
+        if Events then
+            Buy = Events:FindFirstChild("BuyTeamShopItem")
+            DropTool = Events:FindFirstChild("DropTool")
+            Interact = Events:FindFirstChild("Interact")
+            Notif = Events:FindFirstChild("Notification")
+        end
+        local bc = RS:FindFirstChild("Bitcoin")
+        local rm = bc and bc:FindFirstChild("Remotes")
+        PlaceRemote = rm and rm:FindFirstChild("Place")
+    end
+
+    local lines, logBox = {}, nil
+    local function log(...)
+        local t = {}
+        for i = 1, select("#", ...) do t[i] = tostring((select(i, ...))) end
+        local s = table.concat(t, " ")
+        lines[#lines+1] = s
+        if #lines > 200 then table.remove(lines, 1) end
+        if logBox then logBox.Text = table.concat(lines, "\n") end
+        print("[FARM] " .. s)
+    end
+    if Notif then bind(Notif.OnClientEvent, function(...) log("Notif:", ...) end) end
+
+    local function getChar()
+        local c = pl.Character
+        return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+    end
+
+    -- ---- Impresoras ----
+    local unlocked = setmetatable({}, {__mode = "k"})
+    local function myPrinters()
+        local laptops = workspace:FindFirstChild("Laptops")
+        local out = {}
+        if not laptops then return out end
+        local target = pl.Name .. "'s Money Printer"
+        for _, o in ipairs(laptops:GetChildren()) do
+            if o.Name == target then out[#out+1] = o end
+        end
+        return out
+    end
+    local function mainOf(lp) return lp:FindFirstChild("Main") or lp:FindFirstChild("Main", true) end
+    local function readMoney()
+        local ui = pl.PlayerGui:FindFirstChild("UI")
+        local m = ui and ui:FindFirstChild("Pages") and ui.Pages:FindFirstChild("HUD") and ui.Pages.HUD:FindFirstChild("Player") and ui.Pages.HUD.Player:FindFirstChild("MoneyChange")
+        if m and m:IsA("TextLabel") then
+            local n = tonumber((m.Text:gsub("[^%d]", "")))
+            if n then return n end
+        end
+        return nil
+    end
+    local function toolSet()
+        local s = {}
+        local bp = pl:FindFirstChildOfClass("Backpack")
+        if bp then for _, t in ipairs(bp:GetChildren()) do if t:IsA("Tool") then s[t] = true end end end
+        local ch = pl.Character
+        if ch then for _, t in ipairs(ch:GetChildren()) do if t:IsA("Tool") then s[t] = true end end end
+        return s
+    end
+    local function newTool(before)
+        local function check(l)
+            if not l then return nil end
+            for _, t in ipairs(l:GetChildren()) do
+                if t:IsA("Tool") and t.Name:lower() ~= "phone" and not before[t] then return t end
+            end
+        end
+        return check(pl:FindFirstChildOfClass("Backpack")) or check(pl.Character)
+    end
+    local function placeFallback()
+        if not PlaceRemote then log("Sin PlaceRemote") return end
+        local _, _, hrp = getChar()
+        if not hrp then log("Sin HRP") return end
+        local cf = CFrame.new(hrp.Position + Vector3.new(0, -2.5, 0))
+        local ok, res = pcall(function() return PlaceRemote:InvokeServer(cf) end)
+        log("Place fallback ok=" .. tostring(ok) .. " res=" .. tostring(res))
+    end
+    -- F se manda UNA vez por impresora (si F alterna el bloqueo, repetirlo la volvia a bloquear y E pedia desbloquear; sin verificar)
+    local function unlockPrinters(force)
+        if not Interact then return 0 end
+        local n = 0
+        for _, lp in ipairs(myPrinters()) do
+            if force or not unlocked[lp] then
+                local m = mainOf(lp)
+                if m then
+                    Interact:FireServer(m, "F")
+                    unlocked[lp] = true
+                    n += 1
+                end
+            end
+        end
+        if n > 0 then log("F -> " .. n) end
+        return n
+    end
+    local function collect()
+        if not Interact then return end
+        local n = 0
+        for _, lp in ipairs(myPrinters()) do
+            if unlocked[lp] then
+                local m = mainOf(lp)
+                if m then Interact:FireServer(m, "E") n += 1 end
+            end
+        end
+        if n > 0 then log("E -> " .. n .. " dinero=" .. tostring(readMoney())) end
+    end
+    local function buyOne(unlockAfter)
+        if not Buy then log("Sin BuyTeamShopItem") return false end
+        local beforeCount = #myPrinters()
+        local before = toolSet()
+        log("Comprar... impresoras=" .. beforeCount .. " dinero=" .. tostring(readMoney()))
+        Buy:FireServer("Money Printer")
+        task.wait(.8)
+        local tool = newTool(before)
+        if tool then
+            log("Tool detectado: " .. tool.Name)
+            if DropTool then
+                pcall(function() DropTool:FireServer(tool) end)
+                task.wait(.6)
+            end
+            if #myPrinters() == beforeCount and tool.Parent then
+                local _, hum = getChar()
+                if hum then pcall(function() hum:EquipTool(tool) end) task.wait(.15) end
+                if DropTool then pcall(function() DropTool:FireServer(tool) end) task.wait(.6) end
+            end
+            if #myPrinters() == beforeCount and DropTool then
+                pcall(function() DropTool:FireServer() end)
+                task.wait(.4)
+            end
+        else
+            log("No salio Tool al Backpack")
+        end
+        if #myPrinters() == beforeCount then placeFallback() task.wait(.6) end
+        local after = #myPrinters()
+        log("Resultado: " .. beforeCount .. " -> " .. after .. " dinero=" .. tostring(readMoney()))
+        if after > beforeCount and unlockAfter then unlockPrinters() end
+        return after > beforeCount
+    end
+
+    local autoP, giveUp = false, 0
+    task.spawn(function()
+        while alive() do
+            task.wait(K.cycle)
+            if autoP then
+                local okc, err = pcall(function()
+                    -- 1) completar las 3
+                    while alive() and autoP and #myPrinters() < K.maxPrinters do
+                        if not buyOne(false) then break end
+                        task.wait(.5)
+                    end
+                    local n = #myPrinters()
+                    if n < K.maxPrinters then
+                        giveUp += 1
+                        log(string.format("faltan impresoras (%d/%d) · ciclo %d/%d", n, K.maxPrinters, giveUp, K.giveUpCycles))
+                        if giveUp < K.giveUpCycles then return end
+                    end
+                    giveUp = 0
+                    -- 2) desbloquear una sola vez, 3) recoger
+                    if n > 0 then
+                        if unlockPrinters() > 0 then task.wait(.5) end
+                        collect()
+                    end
+                end)
+                if not okc then log("auto error: " .. tostring(err)) end
+            end
+        end
+    end)
+
+    -- ---- Golpes en coordenada (objetivo sin verificar: carros libres cerca de farmPos) ----
+    local autoH, lastTP = false, 0
+    task.spawn(function()
+        while alive() do
+            task.wait(K.farmInterval)
+            if autoH then
+                pcall(function()
+                    local _, h, hrp = getChar()
+                    if not (h and hrp) or h.Health <= 0 then return end
+                    if (hrp.Position - K.farmPos).Magnitude > K.farmRadius then
+                        if PIA.tp and os.clock() - lastTP > 5 then
+                            log("farm: TP a la coordenada")
+                            PIA.tp.runTP(function() return K.farmPos end, "farm")
+                            lastTP = os.clock()
+                        end
+                        return
+                    end
+                    if not (PIA.melee and PIA.cars) then return end
+                    local best, bd = nil, math.huge
+                    for _, car in ipairs(PIA.cars.list()) do
+                        local r = PIA.cars.root(car)
+                        if r and car.Parent and PIA.cars.noDriver(car) then
+                            local d = (r.Position - hrp.Position).Magnitude
+                            if d < bd and d <= K.farmRadius then best, bd = car, d end
+                        end
+                    end
+                    if not best then return end
+                    local tool = PIA.melee.tool()
+                    if not tool then log("farm: sin " .. K.meleeName) return end
+                    local parts = PIA.melee.parts(best)
+                    if #parts > 0 then
+                        K.n = (K.n or 0) + 1
+                        PIA.melee.swing(tool, K.swingCombo[K.n % #K.swingCombo + 1], parts[K.n % #parts + 1])
+                    end
+                end)
+            end
+        end
+    end)
+
+    -- ---- Ventana ----
+    local win = makeWindow("farm", "AUTOFARM", 340, 540)
+    local body = win.body
+    local r1 = rows(body)
+    local sw1 = switchRow(r1, "Impresoras (max 3)", "Compra las 3, desbloquea una vez y luego recoge", false, function(v) autoP = v giveUp = 0 end)
+    local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
+    new("UIGridLayout",{CellSize=UDim2.new(1/3,-4,0,32),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
+    Button(grid,"COMPRAR 1",{prim=true,size=UDim2.new(1/3,-4,0,32)},function() task.spawn(buyOne, true) end).LayoutOrder = 1
+    Button(grid,"UNLOCK F",{size=UDim2.new(1/3,-4,0,32)},function() unlockPrinters(true) end).LayoutOrder = 2
+    Button(grid,"RETIRAR E",{size=UDim2.new(1/3,-4,0,32)},function()
+        for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end
+        collect()
+    end).LayoutOrder = 3
+    local r2 = rows(body)
+    local sw2 = switchRow(r2, "Golpes en 2671,-3,1944", "Va a la coordenada y golpea carros libres con el Machete. Objetivo sin verificar", false, function(v) autoH = v end)
+    logBox = new("TextBox",{Size=UDim2.new(1,0,0,110),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,TextSize=10,Font=Enum.Font.Code,TextWrapped=true,MultiLine=true,TextEditable=false,ClearTextOnFocus=false,Text="",TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,LayoutOrder=ord(body)},body)
+    corner(logBox,8)
+    pad(logBox,6,4)
+    Button(body,"COPIAR LOG",{size=UDim2.new(1,0,0,30)},function()
+        local ok = false
+        if setclipboard then ok = pcall(setclipboard, table.concat(lines, "\n")) end
+        log(ok and "log copiado" or "portapapeles no disponible")
+    end).LayoutOrder = ord(body)
+    win.onClose = function() if PIA._refresh then PIA._refresh() end end
+    log("Autofarm listo · impresoras=" .. #myPrinters() .. " dinero=" .. tostring(readMoney()) .. " DropTool=" .. tostring(DropTool ~= nil))
+
+    PIA.registerModule{
+        id = "farm", title = "Autofarm", desc = "Impresoras de dinero y golpes en coordenada",
+        set = function(on) if on then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        destroy = function() autoP, autoH = false, false end,
     }
 end)()
 
