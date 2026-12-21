@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA hub: Inicio, Misc, Ajustes, Contribuidores + ventanas TP, Caos y Autofarm
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Inicio, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Drop/Reset
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -17,7 +17,7 @@ for _, n in ipairs({"PIA_Hub", "PIA_Black"}) do
     if o then o:Destroy() end
 end
 
-local CONFIG = { ToggleKey = Enum.KeyCode.M, UseWorldBlur = true, Version = "1.0", ConfigFile = "PIA_config.json", NavW = 168 }
+local CONFIG = { ToggleKey = Enum.KeyCode.M, UseWorldBlur = true, Version = "1.0-core", ConfigFile = "PIA_config.json", NavW = 168 }
 local CREDITS = { {"Claude (Anthropic)", "Reorganizacion del codigo y diseno del hub"} }
 
 -- Config JSON unica: CFG.ui = ajustes de PIA; cada modulo guarda lo suyo en CFG[id]
@@ -1357,7 +1357,7 @@ end)
         preFrames = 1, postFrames = 3, delayMs = 0, offsetY = 4,
         successDist = 30, landVel = 0, burst = 1, fallsPerAttempt = 1,
         escalate = true, telemetry = true,
-        mode = "spam", rounds = 12, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, blackTP = true,
+        mode = "spam", rounds = 12, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, blackTP = true, airWait = 0,
     }
     local PRESETS = {
         ORIGINAL = {attempts = 40, height = 80, fallVel = 60, speed = 1.0, preFrames = 1, postFrames = 3,
@@ -1610,6 +1610,15 @@ end)
                 end
                 pcall(function() c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CF.height, 0))) end)
                 hrp.AssemblyLinearVelocity = Vector3.new(0, -CF.fallVel, 0)
+                -- el TP solo funciona estando en el aire: se espera en caida antes de empezar el spam
+                for _ = 1, frames(CF.preFrames) do RunService.Heartbeat:Wait() end
+                if CF.airWait > 0 then
+                    local ta = os.clock()
+                    while os.clock() - ta < CF.airWait do
+                        if cancel or not alive() then return end
+                        RunService.Heartbeat:Wait()
+                    end
+                end
                 local tStart, phaseB, lastPush = os.clock(), nil, 0
                 local dest
                 while true do
@@ -1942,6 +1951,7 @@ end)
         cfgSlider("Velocidad al llegar", "landVel", -200, 0, 5, "%.0f")
         cfgSlider("Rafaga de TP por intento", "burst", 1, 6, 1, "%d")
         cfgSlider("Falls por intento", "fallsPerAttempt", 1, 4, 1, "%d")
+        cfgSlider("Spam: wait in air before TPs", "airWait", 0, 3, .1, "%.1f s")
         cfgSlider("Spam: rondas maximas", "rounds", 1, 40, 1, "%d")
         cfgSlider("Spam: segundos extra al llegar", "spamSecs", .5, 8, .5, "%.1f s")
         cfgSlider("Spam: maximo en el aire", "skyMax", .5, 5, .5, "%.1f s")
@@ -2166,6 +2176,7 @@ end)()
         firePercent = 15,  -- % de HP al que el carro prende fuego (sin verificar)
         sitTries = 4,
         carsFolder = "Workspace.Vehicles", -- si no existe, se escanea todo workspace (sin verificar)
+        carStep = 25, carStepWait = .25, stepMaxIter = 60, -- pasos <=25 studs: medido por el usuario (EXIT STEP 25 llego a 0)
         safePos = Vector3.new(1255, 42, 1704), -- zona de trabajo dada por el usuario (21-dic-2026); sin verificar en juego
         scanRange = 1e6, afterAnchorWait = 2.2,
         meleeName = "Machete",
@@ -2557,6 +2568,28 @@ end)()
         return false
     end
 
+    -- Mueve el carro VACIO en pasos cortos con ajuste de altura al piso (medido por el usuario: salto grande revierte; el servidor valida la trayectoria)
+    local function stepCar(car, target)
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        for _ = 1, K.stepMaxIter do
+            local r = carRoot(car)
+            if not r or cancelSeq then return end
+            local d = target - r.Position
+            local flat = Vector3.new(d.X, 0, d.Z)
+            if flat.Magnitude < 6 then return end
+            local nx = r.Position + flat.Unit * math.min(K.carStep, flat.Magnitude)
+            rp.FilterDescendantsInstances = {car, pl.Character}
+            local hit = workspace:Raycast(nx + Vector3.new(0, 60, 0), Vector3.new(0, -200, 0), rp)
+            local y = hit and (hit.Position.Y + 3.5) or r.Position.Y
+            local cf = CFrame.new(nx.X, y, nx.Z) * (car:GetPivot() - car:GetPivot().Position)
+            pcall(function() car:PivotTo(cf) end)
+            r = carRoot(car)
+            if r then r.AssemblyLinearVelocity = Vector3.zero r.AssemblyAngularVelocity = Vector3.zero end
+            task.wait(K.carStepWait)
+        end
+    end
+
     -- DANO: fall/spam TP a la zona -> agarrar carro -> enderezar -> daño (melee si hay Machete, si no choque) hasta fuego
     local function damageCar()
         if busy or not ready() then return end
@@ -2572,6 +2605,13 @@ end)()
             log("2/5 agarrando carro")
             if not bringToAnchor(car, K.safePos) then log("DANO: no agarre el carro") return end
             task.wait(K.afterAnchorWait)
+            log("2b/5 llevando el carro a la zona")
+            stepCar(car, K.safePos)
+            local rz = carRoot(car)
+            if not rz or (rz.Position - K.safePos).Magnitude > 60 then
+                log("DANO: el carro no quedo en la zona (dist " .. (rz and string.format("%.0f", (rz.Position - K.safePos).Magnitude) or "?") .. ")")
+                return
+            end
             log("3/5 enderezando")
             local axis = straightAxis(car)
             task.wait(.25)
@@ -2837,7 +2877,7 @@ end)()
     }
 end)()
 
--- ===== Modulo AUTOFARM: impresoras (Printer Fix v3 corregido) + golpes en coordenada =====
+-- ===== Modulo AUTOFARM: impresoras (Printer Fix v3 corregido); primero TP a la coordenada =====
 ;(function()
     local function alive() return genv.PIA == PIA end
     local RS = game:GetService("ReplicatedStorage")
@@ -2846,10 +2886,6 @@ end)()
         giveUpCycles = 3,                      -- ciclos sin poder completar las 3 antes de seguir con las que hay
         cycle = 4,
         farmPos = Vector3.new(2671, -3, 1944), -- confirmado por el usuario (lugar "secreto")
-        farmRadius = 80,                       -- SIN CALIBRAR
-        farmInterval = .3,                     -- SIN CALIBRAR
-        meleeName = "Machete",
-        swingCombo = {1, 2},                   -- significado del 2o argumento sin verificar
     }
     local Events, Buy, DropTool, Interact, Notif, PlaceRemote
     do
@@ -2992,11 +3028,30 @@ end)()
     end
 
     local autoP, giveUp = false, 0
+    -- Antes de poner impresoras: TP (verificado) a la coordenada de farm
+    local function ensureAtFarm()
+        local _, h, hrp = getChar()
+        if not (h and hrp) or h.Health <= 0 then return false end
+        local api = PIA.tp
+        if not api then log("modulo TP no cargado") return false end
+        if (hrp.Position - K.farmPos).Magnitude <= api.cfg.successDist * 1.5 then return true end
+        log("TP a la coordenada de farm")
+        if api.runTP(function() return K.farmPos end, "farm") then
+            local _, _, hrp2 = getChar()
+            if hrp2 and (hrp2.Position - K.farmPos).Magnitude <= api.cfg.successDist * 1.5 then
+                log("TP verificado, empiezo con las impresoras")
+                return true
+            end
+        end
+        log("TP a la coordenada fallo, reintento en el proximo ciclo")
+        return false
+    end
     task.spawn(function()
         while alive() do
             task.wait(K.cycle)
             if autoP then
                 local okc, err = pcall(function()
+                    if not ensureAtFarm() then return end
                     -- 1) completar las 3
                     while alive() and autoP and #myPrinters() < K.maxPrinters do
                         if not buyOne(false) then break end
@@ -3020,50 +3075,11 @@ end)()
         end
     end)
 
-    -- ---- Golpes en coordenada (objetivo sin verificar: carros libres cerca de farmPos) ----
-    local autoH, lastTP = false, 0
-    task.spawn(function()
-        while alive() do
-            task.wait(K.farmInterval)
-            if autoH then
-                pcall(function()
-                    local _, h, hrp = getChar()
-                    if not (h and hrp) or h.Health <= 0 then return end
-                    if (hrp.Position - K.farmPos).Magnitude > K.farmRadius then
-                        if PIA.tp and os.clock() - lastTP > 5 then
-                            log("farm: TP a la coordenada")
-                            PIA.tp.runTP(function() return K.farmPos end, "farm")
-                            lastTP = os.clock()
-                        end
-                        return
-                    end
-                    if not (PIA.melee and PIA.cars) then return end
-                    local best, bd = nil, math.huge
-                    for _, car in ipairs(PIA.cars.list()) do
-                        local r = PIA.cars.root(car)
-                        if r and car.Parent and PIA.cars.noDriver(car) then
-                            local d = (r.Position - hrp.Position).Magnitude
-                            if d < bd and d <= K.farmRadius then best, bd = car, d end
-                        end
-                    end
-                    if not best then return end
-                    local tool = PIA.melee.tool()
-                    if not tool then log("farm: sin " .. K.meleeName) return end
-                    local parts = PIA.melee.parts(best)
-                    if #parts > 0 then
-                        K.n = (K.n or 0) + 1
-                        PIA.melee.swing(tool, K.swingCombo[K.n % #K.swingCombo + 1], parts[K.n % #parts + 1])
-                    end
-                end)
-            end
-        end
-    end)
-
     -- ---- Ventana ----
     local win = makeWindow("farm", "AUTOFARM", 340, 540)
     local body = win.body
     local r1 = rows(body)
-    local sw1 = switchRow(r1, "Impresoras (max 3)", "Compra las 3, desbloquea una vez y luego recoge", false, function(v) autoP = v giveUp = 0 end)
+    local sw1 = switchRow(r1, "Printers autofarm", "TP to 2671,-3,1944 first, then buy 3, unlock once, collect", false, function(v) autoP = v giveUp = 0 end)
     local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
     new("UIGridLayout",{CellSize=UDim2.new(1/3,-4,0,32),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
     Button(grid,"COMPRAR 1",{prim=true,size=UDim2.new(1/3,-4,0,32)},function() task.spawn(buyOne, true) end).LayoutOrder = 1
@@ -3072,8 +3088,6 @@ end)()
         for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end
         collect()
     end).LayoutOrder = 3
-    local r2 = rows(body)
-    local sw2 = switchRow(r2, "Golpes en 2671,-3,1944", "Va a la coordenada y golpea carros libres con el Machete. Objetivo sin verificar", false, function(v) autoH = v end)
     logBox = new("TextBox",{Size=UDim2.new(1,0,0,110),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,TextSize=10,Font=Enum.Font.Code,TextWrapped=true,MultiLine=true,TextEditable=false,ClearTextOnFocus=false,Text="",TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,LayoutOrder=ord(body)},body)
     corner(logBox,8)
     pad(logBox,6,4)
@@ -3086,10 +3100,563 @@ end)()
     log("Autofarm listo · impresoras=" .. #myPrinters() .. " dinero=" .. tostring(readMoney()) .. " DropTool=" .. tostring(DropTool ~= nil))
 
     PIA.registerModule{
-        id = "farm", title = "Autofarm", desc = "Impresoras de dinero y golpes en coordenada",
+        id = "farm", title = "Autofarm", desc = "Money printers (TP to the farm spot first)",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
-        destroy = function() autoP, autoH = false, false end,
+        destroy = function() autoP = false end,
+    }
+end)()
+
+-- ===== Modulo DROP / RESET (hub v8 del usuario, reorganizado) =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local RS = game:GetService("ReplicatedStorage")
+    local Events
+    do
+        local ok, ev = pcall(function() return RS:WaitForChild("Events", 10) end)
+        Events = ok and ev or nil
+    end
+    if not Events then warn("PIA drop/reset: no Events folder") return end
+    local Store, DropTool = Events:FindFirstChild("Store"), Events:FindFirstChild("DropTool")
+    local Interact, SetTeam = Events:FindFirstChild("Interact"), Events:FindFirstChild("SetTeam")
+    local OnSpawn, MenuFocus = Events:FindFirstChild("OnSpawn"), Events:FindFirstChild("MenuFocus")
+    local Notif = Events:FindFirstChild("Notification")
+    local Stats, Stored = pl:FindFirstChild("Stats"), pl:FindFirstChild("Stored")
+
+    -- Build-dependent values. Source: user's hub_v8.lua / Eventos.txt / user reports; NOT re-verified on a live build
+    local GAME = { spawn_key = "Eastwich", teams_path = {"Game", "Teams"}, void_y = -30 }
+    local MAX_FALLBACK = { Crook = 8, ["Arms Dealer"] = 7 } -- seen full as 8/8 and 7/7 (user report); other teams: read from UI "n/max"
+    local RANK_REQ = { Civilian = 0, Paramedic = 1, ["Arms Dealer"] = 3, Crook = 4 } -- user report
+    local TUNE = { recover_timeout = 25, dwell = .12, pick_wait = .08, cluster_r = 8 } -- uncalibrated
+
+    local DEFAULTS = {
+        enabled = false, autoDrop = true, hpPct = 15, resetOnLow = true, resetDelay = .2,
+        resetRetry = .5, resetTries = 8, resetOnDeath = true, autoRecover = true, myRank = -1,
+    }
+    if type(CFG.dr) ~= "table" then CFG.dr = {} end
+    local DR = {}
+    for k, v in pairs(DEFAULTS) do
+        local got = CFG.dr[k]
+        DR[k] = (got ~= nil and type(got) == type(v)) and got or v
+    end
+    CFG.dr = DR
+
+    local lines, logBox = {}, nil
+    local function sstr(v)
+        local t = typeof(v)
+        if t == "Instance" then return v:GetFullName() end
+        if t == "Color3" or t == "Vector3" or t == "UDim2" or t == "CFrame" then return t end
+        return tostring(v)
+    end
+    local function log(...)
+        local t = {}
+        for i = 1, select("#", ...) do t[i] = sstr((select(i, ...))) end
+        local s = table.concat(t, " ")
+        lines[#lines+1] = s
+        print("[DROP] " .. s)
+        if #lines > 250 then table.remove(lines, 1) end
+        if logBox and logBox.Parent then logBox.Text = table.concat(lines, "\n") end
+    end
+
+    local knownBad = {
+        ["phone"]=true, ["paperclip"]=true, ["puffer jacket"]=true, ["machete"]=true,
+        ["handcuffs"]=true, ["wanted poster"]=true, ["riot shield"]=true, ["battering ram"]=true,
+        ["wallet"]=true, ["key"]=true, ["house key"]=true, ["car key"]=true, ["badge"]=true,
+    }
+    local gunKeywords = {"pistol","rifle","gun","shotgun","smg","sniper","magnum","revolver","carbine","launcher","machine","dmr","uzi","glock","deagle","lmg","heavy","light","tommy","ak","m4","ammo","bullet"}
+    local gunChildKeywords = {"ammo","mag","fire","reload","shoot","gun","bullet","recoil","muzzle","barrel","aim"}
+
+    local lastStoredAttemptName = nil
+    if Notif then
+        bind(Notif.OnClientEvent, function(...)
+            local a = {...}
+            local msg = tostring(a[1] or "")
+            log("Notif:", ...)
+            if msg:lower():find("can't store this") or msg:lower():find("cannot store this") then
+                if lastStoredAttemptName then
+                    knownBad[lastStoredAttemptName:lower()] = true
+                    log("Learned NOT storable:", lastStoredAttemptName)
+                end
+            end
+        end)
+    end
+    if Stored then bind(Stored.ChildAdded, function(c) log("Stored+ " .. c.Name) end) end
+    local function isStored(t) return Stored ~= nil and t:IsDescendantOf(Stored) end
+
+    local function hasGunPart(tool)
+        for _, d in ipairs(tool:GetDescendants()) do
+            local n = d.Name:lower()
+            for _, k in ipairs(gunChildKeywords) do
+                if n:find(k) then return true end
+            end
+        end
+        for k in pairs(tool:GetAttributes()) do
+            local kn = tostring(k):lower()
+            for _, kw in ipairs(gunChildKeywords) do
+                if kn:find(kw) then return true end
+            end
+        end
+        return false
+    end
+    local function isDroppableTool(tool)
+        if not tool or not tool:IsA("Tool") then return false end
+        local n = tool.Name:lower()
+        if knownBad[n] then return false end
+        for _, k in ipairs(gunKeywords) do if n:find(k) then return true end end
+        return hasGunPart(tool)
+    end
+    local function getTools()
+        local out = {}
+        local function add(t) if t and t:IsA("Tool") and not isStored(t) then out[#out+1] = t end end
+        local bp = pl:FindFirstChildOfClass("Backpack")
+        if bp then for _, c in ipairs(bp:GetChildren()) do add(c) end end
+        local ch = pl.Character
+        if ch then for _, c in ipairs(ch:GetChildren()) do add(c) end end
+        return out
+    end
+
+    -- ===== Dropped item tracking =====
+    local function dropHandle(tool)
+        local h = tool:FindFirstChild("Handle")
+        if h and h:IsA("BasePart") then return h end
+        return tool:FindFirstChildWhichIsA("BasePart", true)
+    end
+    local function heldByCharacter(inst)
+        local p = inst.Parent
+        while p and p ~= workspace and p ~= game do
+            if p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") then return true end
+            p = p.Parent
+        end
+        return false
+    end
+    local function isOnGround(tool)
+        if not tool or not tool.Parent then return false end
+        if not tool:IsDescendantOf(workspace) then return false end
+        return not heldByCharacter(tool)
+    end
+    local function sane(p) return p ~= nil and p.Magnitude < 1e5 and p.Y > -200 end
+    local function waitUntil(fn, timeout, step)
+        local t0 = os.clock()
+        while os.clock() - t0 < timeout do
+            if fn() then return true end
+            task.wait(step or .03)
+        end
+        return fn()
+    end
+
+    local savedDrops, activeDropNames, lastDropOrigin = {}, {}, nil
+    local function addSavedDrop(tool, pos)
+        if not tool then return end
+        for _, e in ipairs(savedDrops) do
+            if e.tool == tool then
+                if pos and not e.pos then e.pos = pos end
+                return
+            end
+        end
+        savedDrops[#savedDrops+1] = { tool = tool, name = tool.Name, pos = pos, time = os.clock(), tries = 0 }
+        log("SavedDrop: " .. sstr(tool) .. " pos=" .. tostring(pos))
+    end
+    bind(workspace.ChildAdded, function(ch)
+        if not ch:IsA("Tool") then return end
+        local t = activeDropNames[ch.Name]
+        if not t or os.clock() - t > 30 then return end
+        local h = dropHandle(ch)
+        local p = h and h.Position or nil
+        if p and lastDropOrigin and (p - lastDropOrigin).Magnitude > 80 then return end
+        addSavedDrop(ch, p)
+    end)
+    local function dropOk(tool, nm, t0)
+        if isOnGround(tool) then return true end
+        if not tool.Parent then
+            for _, e in ipairs(savedDrops) do
+                if e.name == nm and e.time >= t0 then return true end
+            end
+        end
+        return false
+    end
+
+    local dropping = false
+    local function dropFast(reason)
+        if dropping then return end
+        dropping = true
+        local candidates, skipped = {}, {}
+        for _, t in ipairs(getTools()) do
+            if isDroppableTool(t) then candidates[#candidates+1] = t else skipped[#skipped+1] = t.Name end
+        end
+        log("DropFast (" .. reason .. ") cand=" .. #candidates .. " skip=[" .. table.concat(skipped, ",") .. "]")
+        if #candidates == 0 then dropping = false return end
+        if not DropTool then log("DropTool nil") dropping = false return end
+        local ch = pl.Character
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local origin = hrp and hrp.Position or nil
+        lastDropOrigin = origin
+        for _, tool in ipairs(candidates) do
+            if tool.Parent then
+                local nm = tool.Name
+                local t0 = os.clock()
+                activeDropNames[nm] = t0
+                if hum and tool.Parent ~= ch then
+                    pcall(function() hum:EquipTool(tool) end)
+                    task.wait(.05)
+                end
+                pcall(function() DropTool:FireServer(tool) end)
+                waitUntil(function() return dropOk(tool, nm, t0) end, .6, .03)
+                if not dropOk(tool, nm, t0) and tool.Parent then
+                    local h = tool:FindFirstChild("Handle")
+                    if h then
+                        pcall(function() DropTool:FireServer(h) end)
+                        waitUntil(function() return dropOk(tool, nm, t0) end, .4, .03)
+                    end
+                end
+                if isOnGround(tool) then
+                    local h = dropHandle(tool)
+                    addSavedDrop(tool, h and h.Position or origin)
+                elseif not dropOk(tool, nm, t0) then
+                    log("Could not drop:", nm)
+                    knownBad[nm:lower()] = true
+                end
+            end
+        end
+        task.wait(.05)
+        log("DropFast done. left=" .. #getTools() .. " saved=" .. #savedDrops)
+        dropping = false
+    end
+
+    -- ===== Teams / instant reset =====
+    local function teamsFolder()
+        local node = workspace
+        for _, n in ipairs(GAME.teams_path) do node = node and node:FindFirstChild(n) end
+        return node
+    end
+    local function currentTeam()
+        local tm = Stats and Stats:FindFirstChild("Team")
+        return tm and tm.Value or "nil"
+    end
+    local function hideTeamUI()
+        local ui = pl.PlayerGui:FindFirstChild("UI")
+        local pages = ui and ui:FindFirstChild("Pages")
+        local tc = pages and pages:FindFirstChild("TeamChoice")
+        if tc then pcall(function() tc.Visible = false end) end
+    end
+    -- name -> {count, max}. count = workspace.Game.Teams IntValue; max = UI "n/max" label (ancestor name == team) or MAX_FALLBACK.
+    -- UI-to-team mapping is a heuristic (not verified); teams with unknown max are never fired at (a full team opens a Robux prompt).
+    local function readCaps()
+        local caps, lower = {}, {}
+        local tf = teamsFolder()
+        if tf then
+            for _, c in ipairs(tf:GetChildren()) do
+                if c:IsA("IntValue") then
+                    caps[c.Name] = { count = c.Value }
+                    lower[c.Name:lower()] = c.Name
+                end
+            end
+        end
+        local ui = pl.PlayerGui:FindFirstChild("UI")
+        local tc = ui and ui:FindFirstChild("Pages") and ui.Pages:FindFirstChild("TeamChoice")
+        if tc then
+            for _, d in ipairs(tc:GetDescendants()) do
+                if d:IsA("TextLabel") then
+                    local n, mx = d.Text:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
+                    if mx then
+                        local node = d
+                        for _ = 1, 6 do
+                            node = node.Parent
+                            if not node or node == tc then break end
+                            local key = lower[node.Name:lower()]
+                            if key then caps[key].max = tonumber(mx) break end
+                        end
+                    end
+                end
+            end
+        end
+        for name, mx in pairs(MAX_FALLBACK) do
+            if caps[name] and not caps[name].max then caps[name].max = mx end
+        end
+        return caps
+    end
+    local function candidates()
+        local caps, cur, out = readCaps(), currentTeam(), {}
+        for name, c in pairs(caps) do
+            local rankOk = DR.myRank < 0 or RANK_REQ[name] == nil or RANK_REQ[name] <= DR.myRank
+            if name ~= cur and c.max and c.count < c.max and rankOk then
+                out[#out+1] = { name = name, free = c.max - c.count }
+            end
+        end
+        table.sort(out, function(a, b)
+            if a.free ~= b.free then return a.free > b.free end
+            return a.name < b.name
+        end)
+        local names = {}
+        for _, o in ipairs(out) do names[#names+1] = o.name end
+        return names
+    end
+
+    local resetBusy = false
+    -- Fires SetTeam at a non-full team every resetRetry seconds until the character is replaced.
+    local function requestReset(reason)
+        if resetBusy then return false end
+        resetBusy = true
+        local replaced = false
+        local conn = pl.CharacterAdded:Connect(function() replaced = true end)
+        local tries = 0
+        while alive() and not replaced and tries < DR.resetTries do
+            local list = candidates()
+            if #list == 0 then
+                log("Reset (" .. reason .. "): no team with known free space (see TEAMS INFO)")
+                break
+            end
+            local team = list[tries % #list + 1]
+            tries += 1
+            pcall(function() SetTeam:FireServer(team) end)
+            log(string.format("Reset (%s) try %d/%d -> SetTeam(%s)", reason, tries, DR.resetTries, team))
+            waitUntil(function() return replaced end, DR.resetRetry, .05)
+        end
+        conn:Disconnect()
+        resetBusy = false
+        log("Reset " .. (replaced and "OK (character replaced)" or "did not replace the character"))
+        return replaced
+    end
+    local function spawnFlow(tag)
+        log("spawnFlow (" .. tag .. ") Team=" .. currentTeam())
+        if MenuFocus then pcall(function() MenuFocus:FireServer() end) end
+        hideTeamUI()
+        if OnSpawn then pcall(function() OnSpawn:FireServer(GAME.spawn_key) end) end
+        task.wait(.06)
+        local ch = pl.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if hrp and hrp.Position.Y < GAME.void_y then
+            log("Still in SpawnBox, retrying OnSpawn")
+            if MenuFocus then pcall(function() MenuFocus:FireServer() end) end
+            hideTeamUI()
+            if OnSpawn then pcall(function() OnSpawn:FireServer(GAME.spawn_key) end) end
+            task.wait(.05)
+        end
+    end
+    local function teamsInfo()
+        local caps = readCaps()
+        local names = {}
+        for n in pairs(caps) do names[#names+1] = n end
+        table.sort(names)
+        for _, n in ipairs(names) do
+            local c = caps[n]
+            log(string.format("Team %s: %d/%s%s", n, c.count, c.max and tostring(c.max) or "?", RANK_REQ[n] and (" rank>=" .. RANK_REQ[n]) or ""))
+        end
+        log("Current=" .. currentTeam() .. " candidates=[" .. table.concat(candidates(), ",") .. "]")
+    end
+
+    -- ===== Recover =====
+    local function pruneDrops()
+        for i = #savedDrops, 1, -1 do
+            local e = savedDrops[i]
+            if not isOnGround(e.tool) or os.clock() - e.time > 180 then table.remove(savedDrops, i) end
+        end
+    end
+    local function waitSettled(timeout)
+        local t0 = os.clock()
+        while os.clock() - t0 < timeout do
+            local ch = pl.Character
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            if hrp and hum and hum.Health > 0 and hrp.Position.Y > GAME.void_y then return hrp end
+            task.wait(.05)
+        end
+        return nil
+    end
+    local function livePos(e)
+        local h = e.tool.Parent and dropHandle(e.tool)
+        if h then e.pos = h.Position end
+        return e.pos
+    end
+    local function fireF(inst)
+        if Interact and inst and inst.Parent then pcall(function() Interact:FireServer(inst, "F") end) end
+    end
+    local function pickupNarrow(e)
+        local h = dropHandle(e.tool)
+        if h then fireF(h) end
+        fireF(e.tool)
+    end
+    local function pickupWide(e)
+        local ch = pl.Character
+        if not ch or not e.pos then return end
+        local params = OverlapParams.new()
+        params.FilterDescendantsInstances = {ch}
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(e.pos, 14, params) end)
+        if not ok or not parts then return end
+        local cnt = 0
+        for _, p in ipairs(parts) do
+            if cnt >= 10 then break end
+            fireF(p)
+            cnt += 1
+        end
+    end
+    local function storeHeld()
+        if not Store then return end
+        for _, t in ipairs(getTools()) do
+            if isDroppableTool(t) then
+                lastStoredAttemptName = t.Name
+                pcall(function() Store:FireServer(t) end)
+                task.wait(.06)
+            end
+        end
+    end
+
+    local recovering = false
+    local function collectAndStore(reason)
+        if recovering then log("Recover already running") return end
+        pruneDrops()
+        if #savedDrops == 0 then log("Recover: 0 drops") return end
+        recovering = true
+        local ok, err = pcall(function()
+            log("Recover start (" .. tostring(reason or "?") .. ") drops=" .. #savedDrops)
+            local t0, lastResettle, iter = os.clock(), 0, 0
+            while alive() and #savedDrops > 0 and os.clock() - t0 < TUNE.recover_timeout do
+                iter += 1
+                if not waitSettled(3) then
+                    log("Recover: character not ready (spawnbox or dead)")
+                    if os.clock() - lastResettle > 2 then lastResettle = os.clock() spawnFlow("resettle") end
+                    task.wait(.2)
+                    continue
+                end
+                local pending = {}
+                for _, e in ipairs(savedDrops) do
+                    if isOnGround(e.tool) and sane(livePos(e)) then pending[#pending+1] = e end
+                end
+                if #pending == 0 then log("Drops without a valid position") task.wait(.3) end
+                while #pending > 0 do
+                    local e0 = table.remove(pending, 1)
+                    local ch = pl.Character
+                    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+                    if not hrp then break end
+                    local center = e0.pos
+                    hrp.CFrame = CFrame.new(center + Vector3.new(0, 2.2, 0))
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    task.wait(TUNE.dwell)
+                    local group = { e0 }
+                    for i = #pending, 1, -1 do
+                        if (pending[i].pos - center).Magnitude <= TUNE.cluster_r then group[#group+1] = table.remove(pending, i) end
+                    end
+                    for _, e in ipairs(group) do e.tries += 1 pickupNarrow(e) end
+                    task.wait(TUNE.pick_wait)
+                    local still = {}
+                    for _, e in ipairs(group) do
+                        if isOnGround(e.tool) then still[#still+1] = e else log("Picked " .. e.name .. " (narrow) tries=" .. e.tries) end
+                    end
+                    if #still > 0 then
+                        for _, e in ipairs(still) do pickupWide(e) end
+                        task.wait(TUNE.pick_wait)
+                        for _, e in ipairs(still) do
+                            if not isOnGround(e.tool) then log("Picked " .. e.name .. " (wide) tries=" .. e.tries) end
+                        end
+                    end
+                end
+                storeHeld()
+                pruneDrops()
+                log("iter " .. iter .. " left=" .. #savedDrops .. (Stored and (" Stored=" .. #Stored:GetChildren()) or ""))
+                task.wait(.05)
+            end
+            if #savedDrops > 0 then log("Recover timeout, " .. #savedDrops .. " left") end
+        end)
+        recovering = false
+        if not ok then log("Recover error: " .. tostring(err)) end
+    end
+
+    -- ===== Hooks =====
+    local droppedThisLife = false
+    local function hookChar(ch)
+        droppedThisLife = false
+        local h = ch:WaitForChild("Humanoid", 5)
+        if not h then return end
+        local maxH = h.MaxHealth
+        bind(h.HealthChanged, function(v)
+            if not alive() or not DR.enabled or not DR.autoDrop or droppedThisLife then return end
+            if v > 0 and v <= maxH * DR.hpPct / 100 then
+                droppedThisLife = true
+                log(string.format("Low HP (%d/%d, threshold %d%%) -> drop", math.floor(v), math.floor(maxH), DR.hpPct))
+                task.spawn(dropFast, "low hp")
+                if DR.resetOnLow then
+                    task.delay(DR.resetDelay, function() if alive() then requestReset("low hp") end end)
+                end
+            end
+        end)
+        bind(h.Died, function()
+            if not alive() or not DR.enabled then return end
+            if DR.autoDrop and not droppedThisLife then
+                droppedThisLife = true
+                task.spawn(dropFast, "died")
+            end
+            if DR.resetOnDeath then
+                task.delay(.15, function() if alive() then requestReset("died") end end)
+            end
+        end)
+        log("hookChar " .. ch.Name .. " max=" .. math.floor(maxH))
+    end
+    if pl.Character then task.spawn(hookChar, pl.Character) end
+    bind(pl.CharacterAdded, function(ch)
+        task.wait(.02)
+        hookChar(ch)
+        if DR.enabled then
+            task.spawn(function()
+                ch:WaitForChild("HumanoidRootPart", 1)
+                spawnFlow("respawn")
+                if DR.autoRecover then collectAndStore("auto") end
+            end)
+        end
+    end)
+
+    -- ===== Window =====
+    local win = makeWindow("dropreset", "DROP / RESET", 360, 620)
+    local body = win.body
+    do
+        local c = card(body, "a")
+        label(c, "How it works", 13, F.bold, 0, {LayoutOrder = 1})
+        label(c, "Con esto activo, cuando tu vida baja al umbral (HP threshold) el hub suelta tus armas (DropTool) y, casi al mismo tiempo, pide un reset instantaneo: cambia a un equipo con espacio libre, que reemplaza tu personaje sin esperar la muerte. Si no tienes nada que soltar, igual pide el reset. Nunca dispara SetTeam a un equipo lleno ni de capacidad desconocida (abriria la compra de Robux). Al reaparecer entra con OnSpawn y, si hay armas soltadas, vuelve por ellas (TP + F) y las guarda con Store. Empieza apagado: actívalo abajo.", 11, F.reg, .2, {LayoutOrder = 2})
+    end
+    local function save() saveCfg() end
+    local function switch(par, text, sub, key)
+        return switchRow(par, text, sub, DR[key], function(v) DR[key] = v save() end)
+    end
+    local function slider(par, text, key, min, max, step, fmt)
+        local c = makeWideRow(par, text, nil, 32)
+        Slider(c, min, max, step, DR[key], function(v) return string.format(fmt, v) end, function(v)
+            DR[key] = math.floor(v * 1000 + .5) / 1000
+        end, save)
+    end
+    local r1 = rows(body)
+    switch(r1, "Auto drop + reset", "Master switch for everything below", "enabled")
+    switch(r1, "Drop at low HP", "Drop weapons when HP <= threshold", "autoDrop")
+    switch(r1, "Instant reset at low HP", "Request the reset right after the drop starts", "resetOnLow")
+    switch(r1, "Reset on death", "Skip the respawn wait when you die", "resetOnDeath")
+    switch(r1, "Auto recover", "After respawn: TP to the drops, pick up (F), store", "autoRecover")
+    local r2 = rows(body)
+    slider(r2, "HP threshold (%)", "hpPct", 1, 60, 1, "%d%%")
+    slider(r2, "Reset delay after drop starts (s)", "resetDelay", 0, 1.5, .05, "%.2f")
+    slider(r2, "Reset retry every (s)", "resetRetry", .2, 2, .1, "%.1f")
+    slider(r2, "Reset attempts", "resetTries", 1, 20, 1, "%d")
+    slider(r2, "Your rank (-1 = unknown, no filter)", "myRank", -1, 10, 1, "%d")
+    local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
+    new("UIGridLayout",{CellSize=UDim2.new(.5,-3,0,30),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
+    Button(grid,"DROP NOW",{size=UDim2.new(.5,-3,0,30)},function() task.spawn(dropFast, "manual") end).LayoutOrder = 1
+    Button(grid,"RESET NOW",{prim=true,size=UDim2.new(.5,-3,0,30)},function() task.spawn(requestReset, "manual") end).LayoutOrder = 2
+    Button(grid,"RECOVER NOW",{size=UDim2.new(.5,-3,0,30)},function() task.spawn(collectAndStore, "manual") end).LayoutOrder = 3
+    Button(grid,"TEAMS INFO",{size=UDim2.new(.5,-3,0,30)},function() task.spawn(teamsInfo) end).LayoutOrder = 4
+    logBox = new("TextBox",{Size=UDim2.new(1,0,0,110),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,TextSize=10,Font=Enum.Font.Code,TextWrapped=true,MultiLine=true,TextEditable=false,ClearTextOnFocus=false,Text="",TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,LayoutOrder=ord(body)},body)
+    corner(logBox,8)
+    pad(logBox,6,4)
+    Button(body,"COPY LOG",{size=UDim2.new(1,0,0,30)},function()
+        local ok = false
+        if setclipboard then ok = pcall(setclipboard, table.concat(lines, "\n")) end
+        log(ok and "log copied" or "clipboard not available")
+    end).LayoutOrder = ord(body)
+    win.onClose = function() if PIA._refresh then PIA._refresh() end end
+    log("Drop/Reset ready. Team=" .. currentTeam() .. " enabled=" .. tostring(DR.enabled) .. " threshold=" .. DR.hpPct .. "%")
+
+    PIA.registerModule{
+        id = "dropreset", title = "Auto drop / Reset", desc = "Drop weapons at low HP + instant reset + recover",
+        set = function(on) if on then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        destroy = function() DR.enabled = false end,
     }
 end)()
 
