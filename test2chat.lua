@@ -1366,7 +1366,7 @@ end
     local DEFAULTS = {
         ver = 3, height = 110, fallVel = 60, speed = .25,
         offsetY = 4, successDist = 30, telemetry = true,
-        airWait = .7, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
+        airWait = .8, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
     }
 
     -- Config + migracion desde fall_tp_v3.json (solo la primera vez)
