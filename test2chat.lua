@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Soltar/Reset
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Soltar/Reset, Extras
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -17,7 +17,7 @@ for _, n in ipairs({"PIA_Hub", "PIA_Black"}) do
     if o then o:Destroy() end
 end
 
-local CONFIG = { ToggleKey = Enum.KeyCode.M, UseWorldBlur = true, Version = "1.0-core", ConfigFile = "PIA_config.json", NavW = 168 }
+local CONFIG = { ToggleKey = Enum.KeyCode.M, UseWorldBlur = true, Version = "1.0", ConfigFile = "PIA_config.json", NavW = 168 }
 
 -- Config JSON unica: CFG.ui = ajustes de PIA; cada modulo guarda lo suyo en CFG[id]
 local CFG = {}
@@ -1338,6 +1338,28 @@ bind(gui:GetPropertyChangedSignal("AbsoluteSize"), function()
     for _, w in ipairs(WIN.list) do w.fit() end
 end)
 
+
+-- Logs: ocultos hasta que se valida la clave (ver modulo Extras)
+UI.logOn, UI.logSubs = false, {}
+local function makeLog(par)
+    local lines = {}
+    local box = new("TextBox",{Size=UDim2.new(1,0,0,110),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,TextSize=10,Font=Enum.Font.Code,TextWrapped=true,MultiLine=true,TextEditable=false,ClearTextOnFocus=false,Text="",TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Visible=UI.logOn,LayoutOrder=ord(par)},par)
+    corner(box,8)
+    pad(box,6,4)
+    local cp = Button(par,"COPIAR LOG",{size=UDim2.new(1,0,0,30)},function()
+        if setclipboard then pcall(setclipboard, table.concat(lines, "\n")) end
+    end)
+    cp.LayoutOrder = ord(par)
+    cp.Visible = UI.logOn
+    UI.logSubs[#UI.logSubs+1] = function(on) box.Visible = on cp.Visible = on end
+    return function(...)
+        local t = {}
+        for i = 1, select("#", ...) do t[i] = tostring((select(i, ...))) end
+        lines[#lines+1] = table.concat(t, " ")
+        if #lines > 200 then table.remove(lines, 1) end
+        box.Text = table.concat(lines, "\n")
+    end
+end
 -- ===== Modulo TP (antes "FALL TP", logica de Omekase v5) =====
 ;(function()
     local function alive() return genv.PIA == PIA end
@@ -1399,6 +1421,7 @@ end)
     local running, cancel = false, false
     local tele = {}
     local bestDist, lastDist, runT0, runAttempt = math.huge, math.huge, 0, 0
+    local tpCount = 0
     local placeSort, undoBuf, undoUntil = "name", nil, 0
     local stateLbl, timeLbl, metaLbl, progFill, stopBtn, teleFrame
     local teleBars = {}
@@ -1480,7 +1503,7 @@ end)
         if running then setStatus("Ya hay un TP en curso", "run") return false end
         if not getPos() then setStatus("Destino no disponible", "bad") return false end
         running, cancel = true, false
-        bestDist, lastDist, runAttempt = math.huge, math.huge, 0
+        bestDist, lastDist, runAttempt, tpCount = math.huge, math.huge, 0, 0
         runT0 = os.clock()
         tele = {}
         drawTele()
@@ -1534,6 +1557,7 @@ end)
                     dest = tp2 + Vector3.new(0, CF.offsetY, 0)
                     local cf = CFrame.new(dest)
                     pcall(function() ch2:PivotTo(cf) end)
+                    tpCount += 1
                     hrp3.CFrame = cf
                     hrp3.AssemblyLinearVelocity = Vector3.zero
                     hrp3.AssemblyAngularVelocity = Vector3.zero
@@ -1577,7 +1601,7 @@ end)
         elseif success then setStatus(string.format("TP EXITOSO (dist %s)", fmtDist(lastDist)), "ok")
         else setStatus(string.format("TP FALLIDO (mejor %s)", fmtDist(bestDist)), "bad") end
         if metaLbl then
-            metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s  ·  %.1fs", runAttempt, CF.attempts, fmtDist(lastDist), fmtDist(bestDist), elapsed)
+            metaLbl.Text = string.format("int %d/%d  ·  tps %d  ·  ult %s  ·  mejor %s  ·  %.1fs", runAttempt, CF.attempts, tpCount, fmtDist(lastDist), fmtDist(bestDist), elapsed)
         end
         if progFill then tween(progFill, .2, {Size = UDim2.fromScale(success and 1 or math.clamp(runAttempt / math.max(1, CF.attempts), 0, 1), 1)}) end
         running = false
@@ -1956,7 +1980,7 @@ end)
             acc = 0
             timeLbl.Text = string.format("%.1fs", running and (os.clock() - runT0) or 0)
             if running then
-                metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s", runAttempt, CF.attempts, fmtDist(lastDist), fmtDist(bestDist))
+                metaLbl.Text = string.format("int %d/%d  ·  tps %d  ·  ult %s  ·  mejor %s", runAttempt, CF.attempts, tpCount, fmtDist(lastDist), fmtDist(bestDist))
                 progFill.Size = UDim2.fromScale(math.clamp(runAttempt / math.max(1, CF.attempts), 0, 1), 1)
             end
             if undoBuf and os.clock() < undoUntil then
@@ -2029,6 +2053,7 @@ end)()
     local RS = game:GetService("ReplicatedStorage")
     -- Valores heredados de Omekase v5; ninguno re-verificado en esta build del juego
     local K = {
+        proxKeys = {SUBIR = Enum.KeyCode.Z, VIAJERO = Enum.KeyCode.X, BLOQUEAR = Enum.KeyCode.C, GUARDAR = Enum.KeyCode.B},
         proxDistance = 45, proxActionDist = 45, proxRefresh = .15, carPickRefresh = 1.2,
         stealRadius = 900, escapeCarDist = 150,
         crashSpeedMin = 60, crashStep = 15, crashSpeedMax = 300, crashTime = .6, crashPause = .15, crashMaxCycles = 90,
@@ -2039,20 +2064,15 @@ end)()
         carsFolder = "Workspace.Vehicles", -- si no existe, se escanea todo workspace (sin verificar)
         carStep = 25, carStepWait = .25, stepMaxIter = 60, -- pasos <=25 studs: medido por el usuario (EXIT STEP 25 llego a 0)
         safePos = Vector3.new(1255, 42, 1704), -- zona de trabajo dada por el usuario (21-dic-2026); sin verificar en juego
-        scanRange = 1e6, afterAnchorWait = 2.2,
+        scanRange = 300, -- studs; ajustable en el panel, afterAnchorWait = 2.2,
         meleeName = "Machete",
         swingCombo = {1, 2},  -- el 2o argumento de Swing aparece como 1 y 2 en las capturas; significado sin verificar
         swingInterval = .3,   -- SIN CALIBRAR
         meleeMaxSwings = 400, meleeNoProgress = 25,
     }
     local busy, cancelSeq = false, false
-    local logLines, logBox = {}, nil
-    local function log(s)
-        logLines[#logLines+1] = tostring(s)
-        if #logLines > 200 then table.remove(logLines, 1) end
-        if logBox then logBox.Text = table.concat(logLines, "\n") end
-        print("[CAOS] " .. tostring(s))
-    end
+    local logf = nil
+    local function log(...) if logf then logf(...) end end
 
     local Interact
     do
@@ -2411,20 +2431,18 @@ end)()
     PIA.melee = { tool = meleeTool, swing = swingAt, parts = carParts }
     PIA.cars = { list = listCars, noDriver = noDriver, root = carRoot }
 
-    local function fall_tp(dest, tag, tries)
-        local api = PIA.tp
-        if not api then log("modulo TP no cargado") return false end
+    -- TP directo (sin subida), como el recover; se verifica la posicion y se reintenta
+    local function direct_tp(dest, tag, tries)
         for i = 1, tries or 3 do
-            if api.runTP(function() return dest end, tag) then
-                local _, _, hrp = getChar()
-                if hrp and (hrp.Position - dest).Magnitude <= api.cfg.successDist * 1.5 then
-                    log("TP " .. tag .. " verificado")
-                    return true
-                end
-            end
             if cancelSeq then return false end
+            rawTP(dest + Vector3.new(0, 3, 0))
+            task.wait(.35)
+            local _, _, hrp = getChar()
+            if hrp and (hrp.Position - dest).Magnitude <= 25 then
+                log("TP " .. tag .. " verificado")
+                return true
+            end
             log("TP " .. tag .. " reintento " .. i)
-            task.wait(.5)
         end
         return false
     end
@@ -2461,7 +2479,7 @@ end)()
             log("=== DANO: " .. car.Name .. " ===")
             if not unsit() then log("DANO: no logre bajarme") return end
             log("1/5 TP a la zona")
-            if not fall_tp(K.safePos, "zona") then log("DANO: no llegue a la zona") return end
+            if not direct_tp(K.safePos, "zona") then log("DANO: no llegue a la zona") return end
             task.wait(.4)
             log("2/5 agarrando carro")
             if not bringToAnchor(car, K.safePos) then log("DANO: no agarre el carro") return end
@@ -2580,7 +2598,7 @@ end)()
     end
     do
         Button(pCar,"DANO EN ZONA",{prim=true,size=UDim2.new(1,0,0,34)},function() task.spawn(damageCar) end).LayoutOrder = 1
-        label(pCar,"TP a 1255,42,1704, agarra el carro, lo endereza y lo daña hasta el " .. K.firePercent .. "%. Usa el Machete si lo tienes; si no, choque.",11,F.reg,.28,{LayoutOrder=2})
+        label(pCar,"Lleva el carro a la zona de trabajo, lo endereza y lo daña hasta el " .. K.firePercent .. "%. Usa el Machete si lo tienes; si no, choque.",11,F.reg,.28,{LayoutOrder=2})
         Button(pCar,"ESCAPE CERRADO",{size=UDim2.new(1,0,0,32)},function() task.spawn(escape) end).LayoutOrder = 3
         label(pCar,"Prueba los 3 carros mas cercanos que tengan a alguien sentado o esten libres.",11,F.reg,.28,{LayoutOrder=4})
         Button(pCar,"CAR SPEED (HUB)",{size=UDim2.new(1,0,0,32)},function()
@@ -2594,9 +2612,9 @@ end)()
     local proxEnabled = true
     local r = rows(body)
     switchRow(r,"Panel de proximidad","Subir / viajero / bloquear / guardar junto a un carro",true,function(v) proxEnabled = v end)
-    logBox = new("TextBox",{Size=UDim2.new(1,0,0,96),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,TextSize=10,Font=Enum.Font.Code,TextWrapped=true,MultiLine=true,TextEditable=false,ClearTextOnFocus=false,Text="",TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,LayoutOrder=ord(body)},body)
-    corner(logBox,8)
-    pad(logBox,6,4)
+    local rr = makeWideRow(r, "Distancia maxima para buscar carro (DANO)", nil, 32)
+    Slider(rr, 50, 2000, 50, K.scanRange, function(v) return string.format("%.0f", v) end, function(v) K.scanRange = v end)
+    logf = makeLog(body)
 
     refreshSteal = function()
         for _, ch in ipairs(stealList:GetChildren()) do
@@ -2650,9 +2668,13 @@ end)()
             proxHL.Parent = gui
         end
     end
+    local pcKeys = UIS.KeyboardEnabled
+    local keyActs = {}
+    local function hint(name) return pcKeys and (" [" .. K.proxKeys[name].Name .. "]") or "" end
     local function pbtn(txt, order, prim, fn)
-        local b, l = Button(grid, txt, {prim = prim, size = UDim2.new(.5,-3,0,30)}, fn)
+        local b, l = Button(grid, txt .. hint(txt), {prim = prim, size = UDim2.new(.5,-3,0,30)}, fn)
         b.LayoutOrder = order
+        keyActs[K.proxKeys[txt].Name] = fn
         return l
     end
     pbtn("SUBIR", 1, true, function()
@@ -2671,11 +2693,17 @@ end)()
         if not ps then log("sin PassengerSeat") return end
         interact(ps, "F")
         blockState[proxCar] = not blockState[proxCar]
-        blockLbl.Text = blockState[proxCar] and "DESBLOQ." or "BLOQUEAR"
+        blockLbl.Text = (blockState[proxCar] and "DESBLOQ." or "BLOQUEAR") .. hint("BLOQUEAR")
         log("F -> " .. proxCar.Name .. " estado=" .. tostring(blockState[proxCar]))
     end)
     pbtn("GUARDAR", 4, false, function()
         if proxCar then task.spawn(shopCar, proxCar) end
+    end)
+
+    bind(UIS.InputBegan, function(io, gp)
+        if gp or not alive() or not prox.isOpen() or UIS:GetFocusedTextBox() then return end
+        local fn = keyActs[io.KeyCode.Name]
+        if fn then fn() end
     end)
 
     local accP, accC = 0, 0
@@ -2689,7 +2717,7 @@ end)()
             if car ~= proxCar then
                 proxCar = car
                 setHighlight(car)
-                blockLbl.Text = (car and blockState[car]) and "DESBLOQ." or "BLOQUEAR"
+                blockLbl.Text = ((car and blockState[car]) and "DESBLOQ." or "BLOQUEAR") .. hint("BLOQUEAR")
             end
             local show = false
             if car and hrp then
@@ -2763,16 +2791,8 @@ end)()
         PlaceRemote = rm and rm:FindFirstChild("Place")
     end
 
-    local lines, logBox = {}, nil
-    local function log(...)
-        local t = {}
-        for i = 1, select("#", ...) do t[i] = tostring((select(i, ...))) end
-        local s = table.concat(t, " ")
-        lines[#lines+1] = s
-        if #lines > 200 then table.remove(lines, 1) end
-        if logBox then logBox.Text = table.concat(lines, "\n") end
-        print("[FARM] " .. s)
-    end
+    local logf = nil
+    local function log(...) if logf then logf(...) end end
     if Notif then bind(Notif.OnClientEvent, function(...) log("Notif:", ...) end) end
 
     local function getChar()
@@ -2946,7 +2966,10 @@ end)()
     local win = makeWindow("farm", "AUTOFARM", 340, 540)
     local body = win.body
     local r1 = rows(body)
-    local sw1 = switchRow(r1, "Printers autofarm", "TP to 2671,-3,1944 first, then buy 3, unlock once, collect", false, function(v) autoP = v giveUp = 0 end)
+    local sw1 = switchRow(r1, "Autofarm de impresoras", "Va al lugar, pone las 3 y recoge el dinero solo", false, function(v)
+        autoP = v giveUp = 0
+        if v then for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end end -- las que ya existen se asumen desbloqueadas: no se les manda F
+    end)
     local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
     new("UIGridLayout",{CellSize=UDim2.new(1/3,-4,0,32),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
     Button(grid,"COMPRAR 1",{prim=true,size=UDim2.new(1/3,-4,0,32)},function() task.spawn(buyOne, true) end).LayoutOrder = 1
@@ -2955,19 +2978,11 @@ end)()
         for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end
         collect()
     end).LayoutOrder = 3
-    logBox = new("TextBox",{Size=UDim2.new(1,0,0,110),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,TextSize=10,Font=Enum.Font.Code,TextWrapped=true,MultiLine=true,TextEditable=false,ClearTextOnFocus=false,Text="",TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,LayoutOrder=ord(body)},body)
-    corner(logBox,8)
-    pad(logBox,6,4)
-    Button(body,"COPIAR LOG",{size=UDim2.new(1,0,0,30)},function()
-        local ok = false
-        if setclipboard then ok = pcall(setclipboard, table.concat(lines, "\n")) end
-        log(ok and "log copiado" or "portapapeles no disponible")
-    end).LayoutOrder = ord(body)
+    logf = makeLog(body)
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
-    log("Autofarm listo · impresoras=" .. #myPrinters() .. " dinero=" .. tostring(readMoney()) .. " DropTool=" .. tostring(DropTool ~= nil))
 
     PIA.registerModule{
-        id = "farm", title = "Autofarm", desc = "Money printers (TP to the farm spot first)",
+        id = "farm", title = "Autofarm", desc = "Impresoras de dinero en automatico",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() autoP = false end,
@@ -2999,6 +3014,7 @@ end)()
     local DEFAULTS = {
         enabled = false, autoDrop = true, hpPct = 15, resetOnLow = true, resetDelay = .2,
         resetRetry = .5, resetTries = 8, resetOnDeath = true, autoRecover = true, myRank = -1,
+        innocent = false, innocentPct = 50,
     }
     if type(CFG.dr) ~= "table" then CFG.dr = {} end
     local DR = {}
@@ -3008,7 +3024,8 @@ end)()
     end
     CFG.dr = DR
 
-    local function log() end -- sin consola: el modulo no muestra ni imprime logs
+    local logf = nil
+    local function log(...) if logf then logf(...) end end
 
     local knownBad = {
         ["phone"]=true, ["paperclip"]=true, ["puffer jacket"]=true, ["machete"]=true,
@@ -3414,22 +3431,59 @@ end)()
         if not ok then log("Recover error: " .. tostring(err)) end
     end
 
+    -- ===== Inocente: guardar TODO al instante =====
+    -- Si Store deja algo sin guardar (p. ej. estas buscado y el juego no deja), el flujo normal (soltar + reset) sigue aplicando.
+    local storing = false
+    local function leftover()
+        local n = 0
+        for _, t in ipairs(getTools()) do
+            if not knownBad[t.Name:lower()] then n += 1 end
+        end
+        return n
+    end
+    local function storeAll(reason)
+        if not Store then return leftover() end
+        if storing then waitUntil(function() return not storing end, 1.5, .05) return leftover() end
+        storing = true
+        lastStoredAttemptName = nil
+        for _, t in ipairs(getTools()) do
+            if not knownBad[t.Name:lower()] then
+                pcall(function() Store:FireServer(t) end)
+            end
+        end
+        waitUntil(function() return leftover() == 0 end, .5, .03)
+        storing = false
+        log("Store all (" .. tostring(reason) .. ") restantes=" .. leftover())
+        return leftover()
+    end
+
     -- ===== Hooks =====
-    local droppedThisLife = false
+    local droppedThisLife, storedThisLife = false, false
     local function hookChar(ch)
-        droppedThisLife = false
+        droppedThisLife, storedThisLife = false, false
         local h = ch:WaitForChild("Humanoid", 5)
         if not h then return end
         local maxH = h.MaxHealth
         bind(h.HealthChanged, function(v)
-            if not alive() or not DR.enabled or not DR.autoDrop or droppedThisLife then return end
-            if v > 0 and v <= maxH * DR.hpPct / 100 then
+            if not alive() or not DR.enabled or v <= 0 then return end
+            if DR.innocent and not storedThisLife and v <= maxH * DR.innocentPct / 100 then
+                storedThisLife = true
+                task.spawn(storeAll, "inocente")
+            end
+            if not DR.autoDrop or droppedThisLife then return end
+            if v <= maxH * DR.hpPct / 100 then
                 droppedThisLife = true
-                log(string.format("Low HP (%d/%d, threshold %d%%) -> drop", math.floor(v), math.floor(maxH), DR.hpPct))
-                task.spawn(dropFast, "low hp")
-                if DR.resetOnLow then
-                    task.delay(DR.resetDelay, function() if alive() then requestReset("low hp") end end)
-                end
+                log(string.format("Poca vida (%d/%d, umbral %d%%)", math.floor(v), math.floor(maxH), DR.hpPct))
+                task.spawn(function()
+                    if DR.innocent then
+                        storedThisLife = true
+                        if storeAll("poca vida") == 0 then return end -- inocente y todo guardado: no hace falta soltar ni resetear
+                    end
+                    task.spawn(dropFast, "low hp")
+                    if DR.resetOnLow then
+                        task.delay(DR.resetDelay, function() if alive() then requestReset("low hp") end end)
+                    end
+                end)
             end
         end)
         bind(h.Died, function()
@@ -3463,7 +3517,7 @@ end)()
     do
         local c = card(body, "a")
         label(c, "Como funciona", 13, F.bold, 0, {LayoutOrder = 1})
-        label(c, "Cuando tu vida baje del porcentaje que elijas, el hub suelta tus armas y pide un reseteo lo mas rapido posible. Si no tienes nada que soltar, igual pide el reseteo porque es mas rapido. Al reaparecer trata de recuperar tus cosas. Empieza apagado: activalo abajo.", 11, F.reg, .2, {LayoutOrder = 2})
+        label(c, "Cuando tu vida baje del porcentaje que elijas, el hub suelta tus armas y pide un reseteo lo mas rapido posible. Si no tienes nada que soltar, igual pide el reseteo porque es mas rapido. Al reaparecer trata de recuperar tus cosas. Con el modo inocente, si el juego te deja guardar, guarda todo al instante y no hace falta resetear. Empieza apagado: activalo abajo.", 11, F.reg, .2, {LayoutOrder = 2})
     end
     local function save() saveCfg() end
     local function switch(par, text, sub, key)
@@ -3477,12 +3531,14 @@ end)()
     end
     local r1 = rows(body)
     switch(r1, "Soltar y resetear", "Interruptor general", "enabled")
+    switch(r1, "Modo inocente", "Si no estas buscado guarda TODO al instante y no resetea", "innocent")
     switch(r1, "Soltar con poca vida", "Suelta las armas al llegar al porcentaje", "autoDrop")
     switch(r1, "Reset con poca vida", "Pide el reseteo aunque no tengas nada que soltar", "resetOnLow")
     switch(r1, "Reset al morir", "No esperar el respawn normal", "resetOnDeath")
     switch(r1, "Recuperar al reaparecer", "Vuelve por lo que soltaste y lo guarda", "autoRecover")
     local r2 = rows(body)
     slider(r2, "Vida para activarse (%)", "hpPct", 1, 60, 1, "%d%%")
+    slider(r2, "Inocente: guardar todo a (%)", "innocentPct", 5, 95, 5, "%d%%")
     slider(r2, "Espera antes del reset (s)", "resetDelay", 0, 1.5, .05, "%.2f")
     slider(r2, "Reintentar reset cada (s)", "resetRetry", .2, 2, .1, "%.1f")
     slider(r2, "Intentos de reset", "resetTries", 1, 20, 1, "%d")
@@ -3492,6 +3548,7 @@ end)()
     Button(grid,"SOLTAR YA",{size=UDim2.new(1/3,-4,0,30)},function() task.spawn(dropFast, "manual") end).LayoutOrder = 1
     Button(grid,"RESETEAR YA",{prim=true,size=UDim2.new(1/3,-4,0,30)},function() task.spawn(requestReset, "manual") end).LayoutOrder = 2
     Button(grid,"RECUPERAR YA",{size=UDim2.new(1/3,-4,0,30)},function() task.spawn(collectAndStore, "manual") end).LayoutOrder = 3
+    logf = makeLog(body)
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
 
     PIA.registerModule{
@@ -3499,6 +3556,95 @@ end)()
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() DR.enabled = false end,
+    }
+end)()
+
+-- ===== Modulo EXTRAS: anti-AFK, publicar en la app de anuncios, clave de logs =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local RS = game:GetService("ReplicatedStorage")
+    local KEY_URL = "" -- pagina que devuelve las claves validas, una por linea. SIN CONFIGURAR (falta la direccion)
+    local POST_TEXT = "😈😈😈"
+    local DEFAULTS = { afk = false, post = true, key = "" }
+    if type(CFG.ex) ~= "table" then CFG.ex = {} end
+    local EX = {}
+    for k, v in pairs(DEFAULTS) do
+        local got = CFG.ex[k]
+        EX[k] = (got ~= nil and type(got) == type(v)) and got or v
+    end
+    CFG.ex = EX
+
+    -- Anti-AFK (solo evita la expulsion por inactividad de Roblox; no toca el reporte del juego)
+    bind(pl.Idled, function()
+        if not alive() or not EX.afk then return end
+        pcall(function()
+            local vu = game:GetService("VirtualUser")
+            vu:CaptureController()
+            vu:ClickButton2(Vector2.new())
+        end)
+    end)
+
+    local function post()
+        local ad = RS:FindFirstChild("Adverts")
+        local rm = ad and ad:FindFirstChild("Remotes")
+        local rq = rm and rm:FindFirstChild("Request")
+        if not rq then return false end
+        return (pcall(function() return rq:InvokeServer("Post", POST_TEXT) end))
+    end
+    if EX.post then task.spawn(function() task.wait(3) if alive() then post() end end) end
+
+    -- Clave de logs
+    local statusLbl
+    local function setStatus(t) if statusLbl then statusLbl.Text = t end end
+    local function applyLogs(on)
+        UI.logOn = on
+        for _, fn in ipairs(UI.logSubs) do pcall(fn, on) end
+    end
+    local function checkKey(k)
+        k = tostring(k or ""):gsub("%s", "")
+        if k == "" then return false, "Escribe la clave" end
+        if KEY_URL == "" then return false, "Sin servidor de claves" end
+        local ok, body = pcall(function() return game:HttpGet(KEY_URL) end)
+        if not ok or type(body) ~= "string" then return false, "Sin conexion" end
+        for line in body:gmatch("[^\r\n]+") do
+            if (line:gsub("%s", "")) == k then return true end
+        end
+        return false, "Clave incorrecta"
+    end
+    local function tryKey(k, silent)
+        local ok, why = checkKey(k)
+        applyLogs(ok)
+        if ok then EX.key = k saveCfg() setStatus("Logs activados")
+        elseif not silent then setStatus(why or "Clave incorrecta") end
+        return ok
+    end
+    if EX.key ~= "" then task.spawn(tryKey, EX.key, true) end
+
+    local win = makeWindow("extras", "EXTRAS", 330, 330)
+    local body = win.body
+    local r = rows(body)
+    switchRow(r, "Anti-AFK", "Evita que Roblox te saque por inactividad", EX.afk, function(v) EX.afk = v saveCfg() end)
+    switchRow(r, "Publicar al cargar", "Pone un mensaje en la app de anuncios al ejecutar", EX.post, function(v) EX.post = v saveCfg() end)
+    local btn = Button(body, "PUBLICAR AHORA", {size = UDim2.new(1,0,0,32)}, function()
+        task.spawn(function() setStatus(post() and "Publicado" or "No se pudo publicar") end)
+    end)
+    btn.LayoutOrder = ord(body)
+    label(body, "Clave de logs", 12, F.bold, 0, {LayoutOrder = ord(body)})
+    local tb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text="",PlaceholderText="Clave...",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(body)},body)
+    corner(tb,8)
+    pad(tb,8,0)
+    local ab = Button(body, "ACTIVAR LOGS", {prim = true, size = UDim2.new(1,0,0,32)}, function()
+        task.spawn(function() setStatus("Comprobando...") tryKey(tb.Text, false) end)
+    end)
+    ab.LayoutOrder = ord(body)
+    statusLbl = label(body, "", 11, F.reg, .28, {LayoutOrder = ord(body)})
+    win.onClose = function() if PIA._refresh then PIA._refresh() end end
+
+    PIA.registerModule{
+        id = "extras", title = "Extras", desc = "Anti-AFK, anuncios y clave de logs",
+        set = function(on) if on then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        destroy = function() EX.afk = false end,
     }
 end)()
 
