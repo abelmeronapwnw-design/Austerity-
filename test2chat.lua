@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Inicio, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Drop/Reset
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Soltar/Reset
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -18,7 +18,6 @@ for _, n in ipairs({"PIA_Hub", "PIA_Black"}) do
 end
 
 local CONFIG = { ToggleKey = Enum.KeyCode.M, UseWorldBlur = true, Version = "1.0-core", ConfigFile = "PIA_config.json", NavW = 168 }
-local CREDITS = { {"Claude (Anthropic)", "Reorganizacion del codigo y diseno del hub"} }
 
 -- Config JSON unica: CFG.ui = ajustes de PIA; cada modulo guarda lo suyo en CFG[id]
 local CFG = {}
@@ -47,7 +46,7 @@ local mode, currentTab, isOpen = "pc", "home", false
 local UI = {}
 local white, black = Color3.new(1,1,1), Color3.new(0,0,0)
 local F = { reg=Enum.Font.GothamMedium, bold=Enum.Font.GothamBold, black=Enum.Font.GothamBlack }
-local GLYPH = { home="H", misc="M", set="A", art="C", x="X", menu="P", bolt="P" }
+local GLYPH = { home="H", misc="M", set="A", art="C", x="X", menu="O", bolt="O" }
 local DEVICE_NAMES = { phone="Telefono", tablet="Tablet", pc="PC", console="Consola" }
 
 -- API para modulos (TP, Caos, Autofarm...): PIA.registerModule{id,title,desc,set=function(on),isOpen=function,destroy=function}
@@ -954,7 +953,7 @@ local function buildArte(p)
         artTxt.Visible = not usePixels
         artTxt.Size = UDim2.fromOffset(aw,ah)
         artTxt.Position = UDim2.fromOffset(0,ay)
-        local y = math.max(0, math.floor((ah-colH)/2))
+        local y = 0
         for _, b in ipairs(blocks) do
             local pos = UDim2.fromOffset(aw+GAP, y)
             local sz = UDim2.fromOffset(b.w, b.h)
@@ -1000,29 +999,19 @@ local function buildArte(p)
     cbtn("AJUSTAR",false,3,function() autoFit = true fit() toast("Ajustado al ancho") end)
     cbtn("ZOOM -",false,4,function() zoom(-.15) end)
     cbtn("ZOOM +",false,5,function() zoom(.15) end)
-    cbtn("COPIAR",false,6,function()
-        if setclipboard then setclipboard(all_raw()) toast("Arte + textos copiados") else toast("setclipboard no disponible") end
-    end)
-    cbtn("GUARDAR",false,7,function()
-        if writefile then writefile("PIA_Contribuidores.txt", all_raw()) toast("Guardado PIA_Contribuidores.txt") else toast("writefile no disponible") end
-    end)
-
     box:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
         if autoFit then fit() end
     end)
     layout()
     task.defer(fit)
 
-    h4(p,"Creditos")
-    local r = rows(p)
-    for _, cr in ipairs(CREDITS) do makeRow(r, cr[1], cr[2], 0) end
 end
 do
     local p = newPage("arte")
     LAZY.arte = function() buildArte(p) end
 end
 
-local TAB_DEFS = {{"home","Inicio","home"},{"misc","Misc","misc"},{"set","Ajustes","set"},{"arte","Contribuidores","art"}}
+local TAB_DEFS = {{"home","Home","home"},{"misc","Misc","misc"},{"set","Ajustes","set"},{"arte","Contribuidores","art"}}
 local tabs, selectTab = {}, nil
 for i,def in ipairs(TAB_DEFS) do
     local b = new("TextButton",{Name=def[1],Text="",AutoButtonColor=false,BackgroundColor3=white,BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.new(1,0,0,40),LayoutOrder=i},nav)
@@ -1353,26 +1342,10 @@ end)
 ;(function()
     local function alive() return genv.PIA == PIA end
     local DEFAULTS = {
-        attempts = 40, height = 80, fallVel = 60, speed = 1.0,
-        preFrames = 1, postFrames = 3, delayMs = 0, offsetY = 4,
-        successDist = 30, landVel = 0, burst = 1, fallsPerAttempt = 1,
-        escalate = true, telemetry = true,
-        mode = "spam", rounds = 12, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, blackTP = true, airWait = 0,
+        ver = 2, attempts = 115, height = 130, fallVel = 60, speed = .25,
+        offsetY = 4, successDist = 30, telemetry = true,
+        airWait = 1.0, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
     }
-    local PRESETS = {
-        ORIGINAL = {attempts = 40, height = 80, fallVel = 60, speed = 1.0, preFrames = 1, postFrames = 3,
-            delayMs = 0, offsetY = 4, successDist = 30, landVel = 0, burst = 1, fallsPerAttempt = 1, escalate = true},
-        RAPIDO = {attempts = 30, height = 60, fallVel = 85, speed = 2.0, preFrames = 1, postFrames = 2,
-            delayMs = 0, offsetY = 4, successDist = 30, landVel = -60, burst = 2, fallsPerAttempt = 1, escalate = false},
-        TURBO = {attempts = 60, height = 42, fallVel = 120, speed = 3.5, preFrames = 1, postFrames = 1,
-            delayMs = 0, offsetY = 3, successDist = 36, landVel = -60, burst = 3, fallsPerAttempt = 1, escalate = false},
-        PRECISO = {attempts = 90, height = 130, fallVel = 48, speed = 0.75, preFrames = 3, postFrames = 8,
-            delayMs = 60, offsetY = 4, successDist = 18, landVel = 0, burst = 1, fallsPerAttempt = 2, escalate = true},
-        -- SIN CALIBRAR: valores de partida para ajustar con pruebas (rafaga larga de TP)
-        RAFAGA = {attempts = 80, height = 42, fallVel = 120, speed = 4.0, preFrames = 1, postFrames = 1,
-            delayMs = 0, offsetY = 3, successDist = 36, landVel = -60, burst = 6, fallsPerAttempt = 1, escalate = false},
-    }
-    local PRESET_ORDER = {"ORIGINAL", "RAPIDO", "TURBO", "PRECISO", "RAFAGA"}
 
     -- Config + migracion desde fall_tp_v3.json (solo la primera vez)
     if type(CFG.tp) ~= "table" then
@@ -1393,8 +1366,9 @@ end)
     if type(store.cfg) ~= "table" then store.cfg = {} end
     if type(store.places) ~= "table" then store.places = {} end
     local CF = {}
+    local fresh = store.cfg.ver ~= DEFAULTS.ver
     for k, v in pairs(DEFAULTS) do
-        local got = store.cfg[k]
+        local got = (not fresh) and store.cfg[k] or nil
         CF[k] = (got ~= nil and type(got) == type(v)) and got or v
     end
     store.cfg = CF
@@ -1428,7 +1402,7 @@ end)
     local placeSort, undoBuf, undoUntil = "name", nil, 0
     local stateLbl, timeLbl, metaLbl, progFill, stopBtn, teleFrame
     local teleBars = {}
-    local targetLbl, searchBox, playerList, placeList, placeInfo, velLbl, nearLbl
+    local targetLbl, searchBox, playerList, placeList, placeInfo, nearLbl
     local refreshPlayers, refreshPlaces
     local quick, syncers = {}, {}
     local STATE_COL = { ok = Color3.fromRGB(128,255,126), bad = Color3.fromRGB(255,76,96), run = Color3.fromRGB(255,187,56) }
@@ -1485,83 +1459,6 @@ end)
         return math.max(1, math.floor(base / math.max(.1, CF.speed) + .5))
     end
 
-    local function runClassic(getPos, tag)
-        if running then setStatus("Ya hay un TP en curso", "run") return false end
-        if not getPos() then setStatus("Destino no disponible", "bad") return false end
-        running, cancel = true, false
-        bestDist, lastDist, runAttempt = math.huge, math.huge, 0
-        runT0 = os.clock()
-        tele = {}
-        drawTele()
-        if stopBtn then stopBtn.Visible = true end
-        setStatus("TP -> " .. tostring(tag), "run")
-
-        local success, attempt = false, 0
-        while alive() and attempt < CF.attempts do
-            attempt += 1
-            runAttempt = attempt
-            if cancel then break end
-            local tpos = getPos()
-            if not tpos then break end
-            local c, h, hrp = getChar()
-            if not (c and h and hrp) or h.Health <= 0 then break end
-
-            local curDist = (hrp.Position - tpos).Magnitude
-            if curDist < CF.successDist then
-                success, lastDist, bestDist = true, curDist, curDist
-                tele[#tele+1] = curDist drawTele()
-                break
-            end
-
-            for f = 1, math.max(1, CF.fallsPerAttempt) do
-                local upPos = hrp.Position + Vector3.new(0, CF.height, 0)
-                pcall(function() c:PivotTo(CFrame.new(upPos)) end)
-                hrp.AssemblyLinearVelocity = Vector3.new(0, -CF.fallVel, 0)
-                if f < CF.fallsPerAttempt then
-                    for _ = 1, frames(CF.preFrames) do RunService.Heartbeat:Wait() end
-                end
-            end
-            local preMul = 1
-            if CF.escalate then preMul = (attempt <= 10 and 1 or attempt <= 20 and 2 or attempt <= 30 and 4 or 6) end
-            for _ = 1, frames(CF.preFrames * preMul) do RunService.Heartbeat:Wait() end
-
-            local dest = tpos + Vector3.new(0, CF.offsetY, 0)
-            local cf = CFrame.new(dest)
-            for b = 1, math.max(1, CF.burst) do
-                pcall(function() c:PivotTo(cf) end)
-                hrp.CFrame = cf
-                hrp.AssemblyLinearVelocity = Vector3.new(0, CF.landVel, 0)
-                hrp.AssemblyAngularVelocity = Vector3.zero
-                if b < CF.burst then RunService.Heartbeat:Wait() end
-            end
-            local postMul = 1
-            if CF.escalate then postMul = (attempt <= 15 and 1 or attempt <= 30 and (5 / 3) or (8 / 3)) end
-            for _ = 1, frames(CF.postFrames * postMul) do RunService.Heartbeat:Wait() end
-
-            lastDist = (hrp.Position - dest).Magnitude
-            if lastDist < bestDist then bestDist = lastDist end
-            tele[#tele+1] = lastDist
-            while #tele > 28 do table.remove(tele, 1) end
-            drawTele()
-            setStatus(string.format("Intento %d/%d | dist %s", attempt, CF.attempts, fmtDist(lastDist)), "run")
-            if lastDist < CF.successDist then success = true break end
-            if CF.delayMs > 0 then task.wait((CF.delayMs / 1000) / math.max(.1, CF.speed)) end
-        end
-
-        local elapsed = os.clock() - runT0
-        if cancel then setStatus("TP cancelado · " .. runAttempt .. " intentos", "bad")
-        elseif success then setStatus(string.format("TP EXITOSO (dist %s)", fmtDist(lastDist)), "ok")
-        else setStatus(string.format("TP FALLIDO (mejor %s)", fmtDist(bestDist)), "bad") end
-        if metaLbl then
-            metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s  ·  %.1fs", runAttempt, CF.attempts, fmtDist(lastDist), fmtDist(bestDist), elapsed)
-        end
-        if progFill then tween(progFill, .2, {Size = UDim2.fromScale(success and 1 or math.clamp(runAttempt / math.max(1, CF.attempts), 0, 1), 1)}) end
-        running = false
-        if stopBtn then stopBtn.Visible = false end
-        return success
-    end
-
-
     -- Detecta si el personaje ya se puede mover: el juego lo "stunea" ~3 s tras subir (sin remoto, observado por el usuario).
     -- Se camina un instante y se mide cuanto se desplazo; CF.freeMove es el umbral (SIN CALIBRAR).
     local function probe_free(h, hrp)
@@ -1576,9 +1473,10 @@ end)
         return Vector3.new(p1.X - p0.X, 0, p1.Z - p0.Z).Magnitude > CF.freeMove
     end
 
-    -- Modo SPAM: sube, hace TP al destino cada frame (en el aire hasta llegar o skyMax, y luego spamSecs mas),
-    -- verifica; si falla camina hasta desanclar y repite. La pantalla negra se quita siempre al terminar.
-    local function runSpam(getPos, tag)
+    -- TP: sube (caida fisica real), espera airWait en el aire y ahi empieza el spam de TP al destino.
+    -- Tras el spam se espera confirmSecs sin tocar nada y se verifica la posicion (el servidor puede devolverte despues);
+    -- si falla, camina hasta desanclar y repite. Pantalla negra solo mientras estas en el aire.
+    local function runTP(getPos, tag)
         if running then setStatus("Ya hay un TP en curso", "run") return false end
         if not getPos() then setStatus("Destino no disponible", "bad") return false end
         running, cancel = true, false
@@ -1587,22 +1485,31 @@ end)
         tele = {}
         drawTele()
         if stopBtn then stopBtn.Visible = true end
-        setStatus("SPAM -> " .. tostring(tag), "run")
+        setStatus("TP -> " .. tostring(tag), "run")
         local success = false
+        local function near(dest)
+            local _, _, hr = getChar()
+            return hr and dest and (hr.Position - dest).Magnitude < CF.successDist, hr and dest and (hr.Position - dest).Magnitude
+        end
         local ok, err = pcall(function()
-            for round = 1, CF.rounds do
+            local c0, _, hrp0 = getChar()
+            local t0pos = getPos()
+            if hrp0 and t0pos and (hrp0.Position - (t0pos + Vector3.new(0, CF.offsetY, 0))).Magnitude < CF.successDist then
+                success, lastDist, bestDist = true, 0, 0
+                return
+            end
+            for round = 1, CF.attempts do
                 if not alive() or cancel then return end
                 runAttempt = round
                 local c, h, hrp = getChar()
                 if not (c and h and hrp) or h.Health <= 0 then return end
-                if CF.blackTP and UI.tpBlack then UI.tpBlack(true, string.format("TP %s\nronda %d/%d", tostring(tag), round, CF.rounds)) end
                 if round > 1 then
                     local t0 = os.clock()
                     while os.clock() - t0 < CF.walkWait do
                         if cancel or not alive() then return end
                         local _, h2, hrp2 = getChar()
                         if not (h2 and hrp2) or h2.Health <= 0 then return end
-                        setStatus(string.format("Ronda %d/%d | esperando desanclar...", round, CF.rounds), "run")
+                        setStatus(string.format("Intento %d/%d | esperando desanclar...", round, CF.attempts), "run")
                         if probe_free(h2, hrp2) then break end
                     end
                     c, h, hrp = getChar()
@@ -1610,14 +1517,11 @@ end)
                 end
                 pcall(function() c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CF.height, 0))) end)
                 hrp.AssemblyLinearVelocity = Vector3.new(0, -CF.fallVel, 0)
-                -- el TP solo funciona estando en el aire: se espera en caida antes de empezar el spam
-                for _ = 1, frames(CF.preFrames) do RunService.Heartbeat:Wait() end
-                if CF.airWait > 0 then
-                    local ta = os.clock()
-                    while os.clock() - ta < CF.airWait do
-                        if cancel or not alive() then return end
-                        RunService.Heartbeat:Wait()
-                    end
+                if CF.blackTP and UI.tpBlack then UI.tpBlack(true, string.format("TP %s\nintento %d/%d", tostring(tag), round, CF.attempts)) end
+                local ta = os.clock()
+                while os.clock() - ta < CF.airWait do
+                    if cancel or not alive() then return end
+                    RunService.Heartbeat:Wait()
                 end
                 local tStart, phaseB, lastPush = os.clock(), nil, 0
                 local dest
@@ -1631,9 +1535,9 @@ end)
                     local cf = CFrame.new(dest)
                     pcall(function() ch2:PivotTo(cf) end)
                     hrp3.CFrame = cf
-                    hrp3.AssemblyLinearVelocity = Vector3.new(0, CF.landVel, 0)
+                    hrp3.AssemblyLinearVelocity = Vector3.zero
                     hrp3.AssemblyAngularVelocity = Vector3.zero
-                    RunService.Heartbeat:Wait()
+                    for _ = 1, math.max(1, math.floor(1 / math.max(.1, CF.speed) + .5)) do RunService.Heartbeat:Wait() end
                     local d = (hrp3.Position - dest).Magnitude
                     lastDist = d
                     if d < bestDist then bestDist = d end
@@ -1643,37 +1547,42 @@ end)
                         tele[#tele+1] = d
                         while #tele > 28 do table.remove(tele, 1) end
                         drawTele()
-                        if CF.blackTP and UI.tpBlackOn then UI.tpBlack(true, string.format("TP %s\nronda %d/%d · dist %s", tostring(tag), round, CF.rounds, fmtDist(d))) end
                     end
-                    setStatus(string.format("Ronda %d/%d | dist %s", round, CF.rounds, fmtDist(d)), "run")
+                    setStatus(string.format("Intento %d/%d | dist %s", round, CF.attempts, fmtDist(d)), "run")
                     if not phaseB and (d < CF.successDist or now - tStart >= CF.skyMax) then phaseB = now end
                     if phaseB and now - phaseB >= CF.spamSecs then break end
                 end
-                local _, _, hrp4 = getChar()
-                if hrp4 and dest and (hrp4.Position - dest).Magnitude < CF.successDist then
+                -- confirmacion: sin tocar nada, el servidor ya tuvo tiempo de devolverte
+                setStatus(string.format("Intento %d/%d | confirmando...", round, CF.attempts), "run")
+                local tc = os.clock()
+                local stable = true
+                while os.clock() - tc < CF.confirmSecs do
+                    if cancel or not alive() then return end
+                    RunService.Heartbeat:Wait()
+                    local n, dd = near(dest)
+                    if dd then lastDist = dd if dd < bestDist then bestDist = dd end end
+                    if not n then stable = false break end
+                end
+                if UI.tpBlack then UI.tpBlack(false) end
+                if stable and near(dest) then
                     success = true
-                    lastDist = (hrp4.Position - dest).Magnitude
                     return
                 end
             end
         end)
-        if CF.blackTP and UI.tpBlack then UI.tpBlack(false) end
+        if UI.tpBlack then UI.tpBlack(false) end
         local elapsed = os.clock() - runT0
         if not ok then setStatus("Error: " .. tostring(err), "bad")
-        elseif cancel then setStatus("TP cancelado · ronda " .. runAttempt, "bad")
+        elseif cancel then setStatus("TP cancelado · intento " .. runAttempt, "bad")
         elseif success then setStatus(string.format("TP EXITOSO (dist %s)", fmtDist(lastDist)), "ok")
         else setStatus(string.format("TP FALLIDO (mejor %s)", fmtDist(bestDist)), "bad") end
         if metaLbl then
-            metaLbl.Text = string.format("ronda %d/%d  ·  ult %s  ·  mejor %s  ·  %.1fs", runAttempt, CF.rounds, fmtDist(lastDist), fmtDist(bestDist), elapsed)
+            metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s  ·  %.1fs", runAttempt, CF.attempts, fmtDist(lastDist), fmtDist(bestDist), elapsed)
         end
-        if progFill then tween(progFill, .2, {Size = UDim2.fromScale(success and 1 or math.clamp(runAttempt / math.max(1, CF.rounds), 0, 1), 1)}) end
+        if progFill then tween(progFill, .2, {Size = UDim2.fromScale(success and 1 or math.clamp(runAttempt / math.max(1, CF.attempts), 0, 1), 1)}) end
         running = false
         if stopBtn then stopBtn.Visible = false end
         return success
-    end
-    local function runTP(getPos, tag)
-        if CF.mode == "spam" then return runSpam(getPos, tag) end
-        return runClassic(getPos, tag)
     end
     PIA.tp = { runTP = runTP, cfg = CF, getChar = getChar }
 
@@ -1811,21 +1720,12 @@ end)
         end)
         searchBox = textBox(p, "Buscar jugador...", 2)
         playerList = scrollList(p, 132, 3)
-        local mh = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=4},p)
-        Segmented(mh,{{"spam","Spam TP"},{"fall","Fall clasico"}},CF.mode,function(id) CF.mode = id queueSave() end)
-        local go = Button(p,"INICIAR TP SPAM FALL",{prim=true,size=UDim2.new(1,0,0,36)},function()
+        local go = Button(p,"INICIAR TP",{prim=true,size=UDim2.new(1,0,0,36)},function()
             if not ready() then return end
             if not selected then setStatus("Elige un jugador primero", "bad") return end
             task.spawn(runTP, getTargetPos, selected.Name)
         end)
         go.LayoutOrder = 5
-        local vb, vl = Button(p,"VEL LLEGADA: 0",{size=UDim2.new(1,0,0,30)},function()
-            CF.landVel = (CF.landVel == 0) and -60 or 0
-            if syncers.landVel then syncers.landVel() end
-            queueSave()
-        end)
-        vb.LayoutOrder = 6
-        velLbl = vl
     end
 
     -- Lugares
@@ -1908,23 +1808,11 @@ end)
     local swSet = {}
     do
         local p = mkPage("a", false)
-        local presetBox = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=1},p)
-        new("UIGridLayout",{CellSize=UDim2.new(1/3,-6,0,30),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},presetBox)
         local function syncAll()
             for _, fn in pairs(syncers) do pcall(fn) end
             for _, fn in pairs(quick) do pcall(fn) end
             for k, sw in pairs(swSet) do sw.set(CF[k]) end
-            if velLbl then velLbl.Text = "VEL LLEGADA: " .. string.format("%.0f", CF.landVel) end
             drawTele()
-        end
-        for i, nm in ipairs(PRESET_ORDER) do
-            local b = Button(presetBox, nm, {size=UDim2.new(1/3,-6,0,30)}, function()
-                for k, v in pairs(PRESETS[nm]) do CF[k] = v end
-                syncAll()
-                queueSave()
-                setStatus("Preset " .. nm .. (nm == "RAFAGA" and " (sin calibrar)" or "") .. " aplicado", "ok")
-            end)
-            b.LayoutOrder = i
         end
         local r = rows(p)
         r.LayoutOrder = 2
@@ -1934,33 +1822,25 @@ end)
                 CF[key] = math.floor(v * 1000 + .5) / 1000
                 if quick[key] then quick[key]() end
                 if key == "successDist" then drawTele() end
-                if key == "landVel" and velLbl then velLbl.Text = "VEL LLEGADA: " .. string.format("%.0f", CF.landVel) end
                 queueSave()
             end)
             syncers[key] = function() s.set(CF[key]) end
         end
-        cfgSlider("Intentos totales", "attempts", 1, 150, 1, "%d")
-        cfgSlider("Altura del fall", "height", 10, 300, 5, "%.0f")
+        cfgSlider("Intentos (subidas) maximos", "attempts", 1, 150, 1, "%d")
+        cfgSlider("Altura de la subida", "height", 10, 300, 5, "%.0f")
         cfgSlider("Velocidad de caida", "fallVel", 0, 200, 5, "%.0f")
-        cfgSlider("Rapidez del TP", "speed", .25, 4, .05, "%.2fx")
-        cfgSlider("Frames antes del TP", "preFrames", 1, 12, 1, "%d")
-        cfgSlider("Frames despues del TP", "postFrames", 1, 20, 1, "%d")
-        cfgSlider("Espera extra entre intentos", "delayMs", 0, 400, 10, "%.0f ms")
+        cfgSlider("Velocidad del spam", "speed", .25, 4, .05, "%.2fx")
+        cfgSlider("Espera en el aire antes del spam", "airWait", 0, 3, .1, "%.1f s")
+        cfgSlider("Segundos extra de spam al llegar", "spamSecs", .5, 8, .5, "%.1f s")
+        cfgSlider("Maximo en el aire antes de contar", "skyMax", .5, 5, .5, "%.1f s")
+        cfgSlider("Confirmar posicion durante", "confirmSecs", .5, 4, .5, "%.1f s")
         cfgSlider("Offset Y del destino", "offsetY", 0, 20, 1, "%.0f")
         cfgSlider("Distancia de exito", "successDist", 5, 120, 1, "%.0f")
-        cfgSlider("Velocidad al llegar", "landVel", -200, 0, 5, "%.0f")
-        cfgSlider("Rafaga de TP por intento", "burst", 1, 6, 1, "%d")
-        cfgSlider("Falls por intento", "fallsPerAttempt", 1, 4, 1, "%d")
-        cfgSlider("Spam: wait in air before TPs", "airWait", 0, 3, .1, "%.1f s")
-        cfgSlider("Spam: rondas maximas", "rounds", 1, 40, 1, "%d")
-        cfgSlider("Spam: segundos extra al llegar", "spamSecs", .5, 8, .5, "%.1f s")
-        cfgSlider("Spam: maximo en el aire", "skyMax", .5, 5, .5, "%.1f s")
         cfgSlider("Esperar a desanclar (max)", "walkWait", 1, 15, 1, "%d s")
         cfgSlider("Umbral de movimiento (sin calibrar)", "freeMove", .5, 6, .5, "%.1f")
         local r2 = rows(p)
         r2.LayoutOrder = 3
-        swSet.escalate = switchRow(r2, "Escalado progresivo de ventanas", nil, CF.escalate, function(v) CF.escalate = v queueSave() end)
-        swSet.blackTP = switchRow(r2, "Pantalla negra durante el TP spam", "Se quita al verificar, cancelar o morir", CF.blackTP, function(v) CF.blackTP = v queueSave() end)
+        swSet.blackTP = switchRow(r2, "Pantalla negra mientras estas en el aire", "Se quita al confirmar, cancelar o morir", CF.blackTP, function(v) CF.blackTP = v queueSave() end)
         swSet.telemetry = switchRow(r2, "Mostrar telemetria de distancia", nil, CF.telemetry, function(v) CF.telemetry = v drawTele() queueSave() end)
         local act = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=4},p)
         new("UIGridLayout",{CellSize=UDim2.new(.5,-3,0,30),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},act)
@@ -1969,34 +1849,15 @@ end)
             syncAll() queueSave()
             setStatus("Ajustes restaurados", "ok")
         end).LayoutOrder = 1
-        Button(act,"ALEATORIO",{size=UDim2.new(.5,-3,0,30)},function()
-            local rng = Random.new()
-            CF.attempts = rng:NextInteger(15, 100)
-            CF.height = rng:NextInteger(20, 200)
-            CF.fallVel = rng:NextInteger(30, 160)
-            CF.speed = math.floor(rng:NextNumber(.5, 3.5) * 20 + .5) / 20
-            CF.preFrames = rng:NextInteger(1, 6)
-            CF.postFrames = rng:NextInteger(1, 12)
-            CF.delayMs = rng:NextInteger(0, 12) * 10
-            CF.offsetY = rng:NextInteger(0, 10)
-            CF.successDist = rng:NextInteger(12, 60)
-            CF.landVel = -rng:NextInteger(0, 12) * 10
-            CF.burst = rng:NextInteger(1, 4)
-            CF.fallsPerAttempt = rng:NextInteger(1, 3)
-            CF.escalate = rng:NextNumber() > .5
-            syncAll() queueSave()
-            setStatus("Config aleatoria lista", "ok")
-        end).LayoutOrder = 2
         Button(act,"COPIAR CFG",{size=UDim2.new(.5,-3,0,30)},function()
             local ok = false
             if setclipboard then ok = pcall(function() setclipboard(HttpService:JSONEncode(CF)) end) end
             setStatus(ok and "Config copiada al portapapeles" or "Portapapeles no disponible", ok and "ok" or "bad")
-        end).LayoutOrder = 3
+        end).LayoutOrder = 2
         Button(act,"GUARDAR CFG",{prim=true,size=UDim2.new(.5,-3,0,30)},function()
             persist()
             setStatus("Config guardada en archivo", "ok")
-        end).LayoutOrder = 4
-        velLbl.Text = "VEL LLEGADA: " .. string.format("%.0f", CF.landVel)
+        end).LayoutOrder = 3
     end
 
     -- Listas
@@ -2095,8 +1956,8 @@ end)
             acc = 0
             timeLbl.Text = string.format("%.1fs", running and (os.clock() - runT0) or 0)
             if running then
-                metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s", runAttempt, (CF.mode == "spam" and CF.rounds or CF.attempts), fmtDist(lastDist), fmtDist(bestDist))
-                progFill.Size = UDim2.fromScale(math.clamp(runAttempt / math.max(1, (CF.mode == "spam" and CF.rounds or CF.attempts)), 0, 1), 1)
+                metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s", runAttempt, CF.attempts, fmtDist(lastDist), fmtDist(bestDist))
+                progFill.Size = UDim2.fromScale(math.clamp(runAttempt / math.max(1, CF.attempts), 0, 1), 1)
             end
             if undoBuf and os.clock() < undoUntil then
                 if nearLbl.Text ~= "DESHACER" then nearLbl.Text = "DESHACER" end
@@ -2155,7 +2016,7 @@ end)
     drawTele()
 
     PIA.registerModule{
-        id = "tp", title = "TP", desc = "Fall-TP a jugadores y a lugares guardados",
+        id = "tp", title = "TP", desc = "TP a jugadores y a lugares guardados",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() cancel = true end,
@@ -3037,11 +2898,17 @@ end)()
         if (hrp.Position - K.farmPos).Magnitude <= api.cfg.successDist * 1.5 then return true end
         log("TP a la coordenada de farm")
         if api.runTP(function() return K.farmPos end, "farm") then
-            local _, _, hrp2 = getChar()
-            if hrp2 and (hrp2.Position - K.farmPos).Magnitude <= api.cfg.successDist * 1.5 then
-                log("TP verificado, empiezo con las impresoras")
-                return true
+            -- el servidor puede devolverte despues del TP: se espera y se confirma dos veces antes de empezar
+            for _ = 1, 2 do
+                task.wait(.8)
+                local _, h2, hrp2 = getChar()
+                if not (h2 and hrp2) or h2.Health <= 0 or (hrp2.Position - K.farmPos).Magnitude > api.cfg.successDist * 1.5 then
+                    log("TP devuelto por el servidor, reintento")
+                    return false
+                end
             end
+            log("TP confirmado, empiezo con las impresoras")
+            return true
         end
         log("TP a la coordenada fallo, reintento en el proximo ciclo")
         return false
@@ -3141,22 +3008,7 @@ end)()
     end
     CFG.dr = DR
 
-    local lines, logBox = {}, nil
-    local function sstr(v)
-        local t = typeof(v)
-        if t == "Instance" then return v:GetFullName() end
-        if t == "Color3" or t == "Vector3" or t == "UDim2" or t == "CFrame" then return t end
-        return tostring(v)
-    end
-    local function log(...)
-        local t = {}
-        for i = 1, select("#", ...) do t[i] = sstr((select(i, ...))) end
-        local s = table.concat(t, " ")
-        lines[#lines+1] = s
-        print("[DROP] " .. s)
-        if #lines > 250 then table.remove(lines, 1) end
-        if logBox and logBox.Parent then logBox.Text = table.concat(lines, "\n") end
-    end
+    local function log() end -- sin consola: el modulo no muestra ni imprime logs
 
     local knownBad = {
         ["phone"]=true, ["paperclip"]=true, ["puffer jacket"]=true, ["machete"]=true,
@@ -3606,12 +3458,12 @@ end)()
     end)
 
     -- ===== Window =====
-    local win = makeWindow("dropreset", "DROP / RESET", 360, 620)
+    local win = makeWindow("dropreset", "SOLTAR / RESET", 360, 520)
     local body = win.body
     do
         local c = card(body, "a")
-        label(c, "How it works", 13, F.bold, 0, {LayoutOrder = 1})
-        label(c, "Con esto activo, cuando tu vida baja al umbral (HP threshold) el hub suelta tus armas (DropTool) y, casi al mismo tiempo, pide un reset instantaneo: cambia a un equipo con espacio libre, que reemplaza tu personaje sin esperar la muerte. Si no tienes nada que soltar, igual pide el reset. Nunca dispara SetTeam a un equipo lleno ni de capacidad desconocida (abriria la compra de Robux). Al reaparecer entra con OnSpawn y, si hay armas soltadas, vuelve por ellas (TP + F) y las guarda con Store. Empieza apagado: actívalo abajo.", 11, F.reg, .2, {LayoutOrder = 2})
+        label(c, "Como funciona", 13, F.bold, 0, {LayoutOrder = 1})
+        label(c, "Cuando tu vida baje del porcentaje que elijas, el hub suelta tus armas y pide un reseteo lo mas rapido posible. Si no tienes nada que soltar, igual pide el reseteo porque es mas rapido. Al reaparecer trata de recuperar tus cosas. Empieza apagado: activalo abajo.", 11, F.reg, .2, {LayoutOrder = 2})
     end
     local function save() saveCfg() end
     local function switch(par, text, sub, key)
@@ -3624,36 +3476,26 @@ end)()
         end, save)
     end
     local r1 = rows(body)
-    switch(r1, "Auto drop + reset", "Master switch for everything below", "enabled")
-    switch(r1, "Drop at low HP", "Drop weapons when HP <= threshold", "autoDrop")
-    switch(r1, "Instant reset at low HP", "Request the reset right after the drop starts", "resetOnLow")
-    switch(r1, "Reset on death", "Skip the respawn wait when you die", "resetOnDeath")
-    switch(r1, "Auto recover", "After respawn: TP to the drops, pick up (F), store", "autoRecover")
+    switch(r1, "Soltar y resetear", "Interruptor general", "enabled")
+    switch(r1, "Soltar con poca vida", "Suelta las armas al llegar al porcentaje", "autoDrop")
+    switch(r1, "Reset con poca vida", "Pide el reseteo aunque no tengas nada que soltar", "resetOnLow")
+    switch(r1, "Reset al morir", "No esperar el respawn normal", "resetOnDeath")
+    switch(r1, "Recuperar al reaparecer", "Vuelve por lo que soltaste y lo guarda", "autoRecover")
     local r2 = rows(body)
-    slider(r2, "HP threshold (%)", "hpPct", 1, 60, 1, "%d%%")
-    slider(r2, "Reset delay after drop starts (s)", "resetDelay", 0, 1.5, .05, "%.2f")
-    slider(r2, "Reset retry every (s)", "resetRetry", .2, 2, .1, "%.1f")
-    slider(r2, "Reset attempts", "resetTries", 1, 20, 1, "%d")
-    slider(r2, "Your rank (-1 = unknown, no filter)", "myRank", -1, 10, 1, "%d")
+    slider(r2, "Vida para activarse (%)", "hpPct", 1, 60, 1, "%d%%")
+    slider(r2, "Espera antes del reset (s)", "resetDelay", 0, 1.5, .05, "%.2f")
+    slider(r2, "Reintentar reset cada (s)", "resetRetry", .2, 2, .1, "%.1f")
+    slider(r2, "Intentos de reset", "resetTries", 1, 20, 1, "%d")
+    slider(r2, "Tu rango (-1 = no se)", "myRank", -1, 10, 1, "%d")
     local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
-    new("UIGridLayout",{CellSize=UDim2.new(.5,-3,0,30),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
-    Button(grid,"DROP NOW",{size=UDim2.new(.5,-3,0,30)},function() task.spawn(dropFast, "manual") end).LayoutOrder = 1
-    Button(grid,"RESET NOW",{prim=true,size=UDim2.new(.5,-3,0,30)},function() task.spawn(requestReset, "manual") end).LayoutOrder = 2
-    Button(grid,"RECOVER NOW",{size=UDim2.new(.5,-3,0,30)},function() task.spawn(collectAndStore, "manual") end).LayoutOrder = 3
-    Button(grid,"TEAMS INFO",{size=UDim2.new(.5,-3,0,30)},function() task.spawn(teamsInfo) end).LayoutOrder = 4
-    logBox = new("TextBox",{Size=UDim2.new(1,0,0,110),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,TextSize=10,Font=Enum.Font.Code,TextWrapped=true,MultiLine=true,TextEditable=false,ClearTextOnFocus=false,Text="",TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,LayoutOrder=ord(body)},body)
-    corner(logBox,8)
-    pad(logBox,6,4)
-    Button(body,"COPY LOG",{size=UDim2.new(1,0,0,30)},function()
-        local ok = false
-        if setclipboard then ok = pcall(setclipboard, table.concat(lines, "\n")) end
-        log(ok and "log copied" or "clipboard not available")
-    end).LayoutOrder = ord(body)
+    new("UIGridLayout",{CellSize=UDim2.new(1/3,-4,0,30),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
+    Button(grid,"SOLTAR YA",{size=UDim2.new(1/3,-4,0,30)},function() task.spawn(dropFast, "manual") end).LayoutOrder = 1
+    Button(grid,"RESETEAR YA",{prim=true,size=UDim2.new(1/3,-4,0,30)},function() task.spawn(requestReset, "manual") end).LayoutOrder = 2
+    Button(grid,"RECUPERAR YA",{size=UDim2.new(1/3,-4,0,30)},function() task.spawn(collectAndStore, "manual") end).LayoutOrder = 3
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
-    log("Drop/Reset ready. Team=" .. currentTeam() .. " enabled=" .. tostring(DR.enabled) .. " threshold=" .. DR.hpPct .. "%")
 
     PIA.registerModule{
-        id = "dropreset", title = "Auto drop / Reset", desc = "Drop weapons at low HP + instant reset + recover",
+        id = "dropreset", title = "Soltar / Reset", desc = "Suelta armas con poca vida, resetea y recupera",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() DR.enabled = false end,
