@@ -2811,14 +2811,34 @@ end)()
         return out
     end
     local function mainOf(lp) return lp:FindFirstChild("Main") or lp:FindFirstChild("Main", true) end
-    local function readMoney()
-        local ui = pl.PlayerGui:FindFirstChild("UI")
-        local m = ui and ui:FindFirstChild("Pages") and ui.Pages:FindFirstChild("HUD") and ui.Pages.HUD:FindFirstChild("Player") and ui.Pages.HUD.Player:FindFirstChild("MoneyChange")
-        if m and m:IsA("TextLabel") then
-            local n = tonumber((m.Text:gsub("[^%d]", "")))
-            if n then return n end
+    -- Dinero real: leaderstats.Dosh (confirmado por el usuario con su Dosh Tracker)
+    local doshObj
+    local function findDosh()
+        local ls = pl:FindFirstChild("leaderstats")
+        local d = ls and ls:FindFirstChild("Dosh")
+        if d and d:IsA("ValueBase") then return d end
+        for _, v in ipairs(pl:GetDescendants()) do
+            if v:IsA("ValueBase") and v.Name:lower() == "dosh" then return v end
         end
         return nil
+    end
+    local function readMoney()
+        if not (doshObj and doshObj.Parent) then doshObj = findDosh() end
+        return doshObj and tonumber(doshObj.Value) or nil
+    end
+    local startMoney, earned, spent, trackConn = nil, 0, 0, nil
+    local function startTrack()
+        if trackConn then trackConn:Disconnect() trackConn = nil end
+        earned, spent = 0, 0
+        startMoney = readMoney()
+        if not doshObj then return end
+        local last = doshObj.Value
+        trackConn = doshObj:GetPropertyChangedSignal("Value"):Connect(function()
+            local nv = doshObj.Value
+            local d = nv - last
+            last = nv
+            if d > 0 then earned += d elseif d < 0 then spent += -d end
+        end)
     end
     local function toolSet()
         local s = {}
@@ -2907,7 +2927,6 @@ end)()
     end
 
     local autoP, giveUp = false, 0
-    local startMoney = nil
     -- Antes de poner impresoras: TP (verificado) a la coordenada de farm
     local function ensureAtFarm()
         local _, h, hrp = getChar()
@@ -2969,7 +2988,7 @@ end)()
         autoP = v giveUp = 0
         if v then
             for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end
-            if not startMoney then startMoney = readMoney() end
+            startTrack()
         elseif PIA.tp and PIA.tp.cancel then
             PIA.tp.cancel() -- si estaba intentando el TP, se corta al apagar
         end -- las que ya existen se asumen desbloqueadas: no se les manda F
@@ -2989,6 +3008,7 @@ end)()
         local l1 = label(c, "Inicial: --", 12, F.reg, .1, {LayoutOrder = 2})
         local l2 = label(c, "Ahora: --", 12, F.reg, .1, {LayoutOrder = 3})
         local l3 = label(c, "Ganado: --", 14, F.bold, 0, {LayoutOrder = 4})
+        local l4 = label(c, "Gastado: --", 12, F.reg, .1, {LayoutOrder = 5})
         task.spawn(function()
             while alive() do
                 task.wait(.5)
@@ -2996,7 +3016,8 @@ end)()
                     local now = readMoney()
                     l1.Text = "Inicial: " .. fmt(startMoney)
                     l2.Text = "Ahora: " .. fmt(now)
-                    l3.Text = "Ganado: " .. ((startMoney and now) and fmt(now - startMoney) or "--")
+                    l3.Text = "Ganado: " .. (startMoney and fmt(earned) or "--")
+                    l4.Text = "Gastado: " .. (startMoney and fmt(spent) or "--")
                 end
             end
         end)
@@ -3008,7 +3029,7 @@ end)()
         id = "farm", title = "Autofarm", desc = "Impresoras de dinero en automatico",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
-        destroy = function() autoP = false end,
+        destroy = function() autoP = false if trackConn then trackConn:Disconnect() end end,
     }
 end)()
 
@@ -3267,11 +3288,45 @@ end)()
         end
         return caps
     end
+    -- Equipos que piden Game Pass: se consulta la lista del juego y si NO tienes el pase de un equipo (mismo nombre) no se le manda SetTeam.
+    -- Ademas, un equipo que no te reemplaza tras 2 intentos se descarta 3 minutos (aprende solo por si el nombre no coincide).
+    local Market = game:GetService("MarketplaceService")
+    local function norm(n) return (tostring(n):lower():gsub("[^%w]", "")) end
+    local passOwned, badTeams = {}, {}
+    task.spawn(function()
+        local url = string.format("https://apis.roblox.com/game-passes/v1/universes/%d/game-passes?passView=Full&pageSize=100", game.GameId)
+        local ok, res = pcall(function() return game:HttpGet(url) end)
+        if not ok or type(res) ~= "string" then return end
+        local ok2, data = pcall(function() return HttpService:JSONDecode(res) end)
+        if not ok2 or type(data) ~= "table" then return end
+        for _, gp in ipairs(data.gamePasses or data) do
+            local id = tonumber(gp.id or gp.gamePassId)
+            if id and gp.name then
+                local okp, owns = pcall(function() return Market:UserOwnsGamePassAsync(pl.UserId, id) end)
+                if okp then passOwned[norm(gp.name)] = (owns == true) end
+            end
+        end
+    end)
+    -- Equipos que se compran con pase (nombres confirmados por el usuario; ingles y como se ven en el juego en espanol)
+    local TEAM_PASS = {
+        military = "military", militar = "military",
+        luxurycardealer = "luxurycardealer", luxurycar = "luxurycardealer",
+        mi5 = "mi5",
+        heavyarmsdealer = "heavyarmsdealer", vendedordearmaspesadas = "heavyarmsdealer",
+    }
+    local function teamBlocked(name)
+        local pn = TEAM_PASS[norm(name)]
+        if pn and passOwned[pn] ~= true then return true end -- sin pase confirmado: no se le manda SetTeam (evita el prompt de Robux)
+        if passOwned[norm(name)] == false then return true end
+        local until_ = badTeams[name]
+        if until_ and os.clock() < until_ then return true end
+        return false
+    end
     local function candidates()
         local caps, cur, out = readCaps(), currentTeam(), {}
         for name, c in pairs(caps) do
             local rankOk = DR.myRank < 0 or RANK_REQ[name] == nil or RANK_REQ[name] <= DR.myRank
-            if name ~= cur and c.max and c.count < c.max and rankOk then
+            if name ~= cur and c.max and c.count < c.max and rankOk and not teamBlocked(name) then
                 out[#out+1] = { name = name, free = c.max - c.count }
             end
         end
@@ -3291,7 +3346,7 @@ end)()
         resetBusy = true
         local replaced = false
         local conn = pl.CharacterAdded:Connect(function() replaced = true end)
-        local tries = 0
+        local tries, fires = 0, {}
         while alive() and not replaced and tries < DR.resetTries do
             local list = candidates()
             if #list == 0 then
@@ -3301,6 +3356,8 @@ end)()
             local team = list[tries % #list + 1]
             tries += 1
             pcall(function() SetTeam:FireServer(team) end)
+            fires[team] = (fires[team] or 0) + 1
+            if fires[team] >= 2 then badTeams[team] = os.clock() + 180 end
             log(string.format("Reset (%s) try %d/%d -> SetTeam(%s)", reason, tries, DR.resetTries, team))
             waitUntil(function() return replaced end, DR.resetRetry, .05)
         end
