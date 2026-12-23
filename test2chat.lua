@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Soltar/Reset, Extras
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Soltar/Reset, Armas, Arresto, ESP, Extras
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -810,9 +810,28 @@ local function refreshModules()
         makeRow(modBox, "Sin modulos cargados todavia", "Ejecuta TP, Caos o Autofarm y apareceran aqui.", 0)
         return
     end
-    for _, id in ipairs(PIA.order) do
+    local GROUPS = {"Movimiento", "Carros", "Autofarm", "Supervivencia", "Combate", "Vision", "Sistema"}
+    local sorted = {}
+    for _, g in ipairs(GROUPS) do
+        for _, id in ipairs(PIA.order) do
+            local m = PIA.modules[id]
+            if m and (m.group or "Sistema") == g then sorted[#sorted+1] = id end
+        end
+    end
+    for _, id in ipairs(PIA.order) do -- grupos no listados al final
+        local m, found = PIA.modules[id], false
+        for _, sid in ipairs(sorted) do if sid == id then found = true break end end
+        if m and not found then sorted[#sorted+1] = id end
+    end
+    local lastG = nil
+    for _, id in ipairs(sorted) do
         local m = PIA.modules[id]
         if m then
+            local g = m.group or "Sistema"
+            if g ~= lastG then
+                lastG = g
+                label(modBox, string.upper(g), 10, F.bold, .35, {LayoutOrder = ord(modBox)})
+            end
             local init = false
             if m.isOpen then
                 local ok, v = pcall(m.isOpen)
@@ -1364,9 +1383,9 @@ end
 ;(function()
     local function alive() return genv.PIA == PIA end
     local DEFAULTS = {
-        ver = 3, height = 110, fallVel = 60, speed = .25,
-        offsetY = 4, successDist = 30, telemetry = true,
-        airWait = .7, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
+        ver = 4, height = 110, fallVel = 0, speedP = .25, speedL = .25,
+        offsetY = 7, successDist = 30, telemetry = true,
+        airWait = .7, spamSecsP = 3, spamSecsL = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
     }
 
     -- Config + migracion desde fall_tp_v3.json (solo la primera vez)
@@ -1451,7 +1470,7 @@ end
         local c = selected.Character
         if c then
             local h = c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("UpperTorso") or c:FindFirstChild("Head")
-            if h then return h.Position end
+            if h then return h.Position, h.CFrame.RightVector end
         end
         return posCache[selected.UserId]
     end
@@ -1479,7 +1498,7 @@ end
         end
     end
     local function frames(base)
-        return math.max(1, math.floor(base / math.max(.1, CF.speed) + .5))
+        return math.max(1, math.floor(base / math.max(.1, CF.speedL) + .5))
     end
 
     -- Detecta si el personaje ya se puede mover: el juego lo "stunea" ~3 s tras subir (sin remoto, observado por el usuario).
@@ -1511,6 +1530,13 @@ end
     -- stopFn: la llamada de afuera puede cortar el TP (ej. el autofarm al apagarse); toPlayer: avisa si estas encerrado
     local function runTP(getPos, tag, stopFn, toPlayer)
         if running then setStatus("Ya hay un TP en curso", "run") return false end
+        local spd = toPlayer and CF.speedP or CF.speedL
+        local spamSecs = toPlayer and CF.spamSecsP or CF.spamSecsL
+        local function destOf(pos, rv) -- jugadores: siempre al lado (nunca encima), un poco arriba
+            local d = pos + Vector3.new(0, CF.offsetY, 0)
+            if toPlayer and rv then d = d + rv * 5 end
+            return d
+        end
         if not getPos() then setStatus("Destino no disponible", "bad") return false end
         if toPlayer and enclosed() then
             setStatus("No se puede hacer TP: estas encerrado", "bad")
@@ -1531,8 +1557,8 @@ end
         end
         local ok, err = pcall(function()
             local c0, _, hrp0 = getChar()
-            local t0pos = getPos()
-            if hrp0 and t0pos and (hrp0.Position - (t0pos + Vector3.new(0, CF.offsetY, 0))).Magnitude < CF.successDist then
+            local t0pos, t0rv = getPos()
+            if hrp0 and t0pos and (hrp0.Position - destOf(t0pos, t0rv)).Magnitude < CF.successDist then
                 success, lastDist, bestDist = true, 0, 0
                 return
             end
@@ -1587,16 +1613,16 @@ end
                     if cancel or not alive() then return end
                     local ch2, h3, hrp3 = getChar()
                     if not (h3 and hrp3) or h3.Health <= 0 then return end
-                    local tp2 = getPos()
+                    local tp2, rv2 = getPos()
                     if not tp2 then return end
-                    dest = tp2 + Vector3.new(0, CF.offsetY, 0)
+                    dest = destOf(tp2, rv2)
                     local cf = CFrame.new(dest)
                     pcall(function() ch2:PivotTo(cf) end)
                     tpCount += 1
                     hrp3.CFrame = cf
                     hrp3.AssemblyLinearVelocity = Vector3.zero
                     hrp3.AssemblyAngularVelocity = Vector3.zero
-                    for _ = 1, math.max(1, math.floor(1 / math.max(.1, CF.speed) + .5)) do RunService.Heartbeat:Wait() end
+                    for _ = 1, math.max(1, math.floor(1 / math.max(.1, spd) + .5)) do RunService.Heartbeat:Wait() end
                     local d = (hrp3.Position - dest).Magnitude
                     lastDist = d
                     if d < bestDist then bestDist = d end
@@ -1609,7 +1635,7 @@ end
                     end
                     setStatus(string.format("Intento %d | dist %s", round, fmtDist(d)), "run")
                     if not phaseB and (d < CF.successDist or now - tStart >= CF.skyMax) then phaseB = now end
-                    if phaseB and now - phaseB >= CF.spamSecs then break end
+                    if phaseB and now - phaseB >= spamSecs then break end
                 end
                 -- confirmacion: sin tocar nada, el servidor ya tuvo tiempo de devolverte
                 setStatus(string.format("Intento %d | confirmando...", round), "run")
@@ -1849,9 +1875,11 @@ end
         end
         cfgSlider("Altura de la subida", "height", 10, 300, 5, "%.0f")
         cfgSlider("Velocidad de caida", "fallVel", 0, 200, 5, "%.0f")
-        cfgSlider("Velocidad del spam", "speed", .25, 4, .05, "%.2fx")
+        cfgSlider("Velocidad del spam (personas)", "speedP", .25, 4, .05, "%.2fx")
+        cfgSlider("Velocidad del spam (lugares)", "speedL", .25, 4, .05, "%.2fx")
         cfgSlider("Espera en el aire antes del spam", "airWait", 0, 3, .1, "%.1f s")
-        cfgSlider("Segundos extra de spam al llegar", "spamSecs", .5, 8, .5, "%.1f s")
+        cfgSlider("Segundos de spam al llegar (personas)", "spamSecsP", .5, 8, .5, "%.1f s")
+        cfgSlider("Segundos de spam al llegar (lugares)", "spamSecsL", .5, 8, .5, "%.1f s")
         cfgSlider("Maximo en el aire antes de contar", "skyMax", .5, 5, .5, "%.1f s")
         cfgSlider("Confirmar posicion durante", "confirmSecs", .5, 4, .5, "%.1f s")
         cfgSlider("Offset Y del destino", "offsetY", 0, 20, 1, "%.0f")
@@ -2045,7 +2073,7 @@ end
     drawTele()
 
     PIA.registerModule{
-        id = "tp", title = "TP", desc = "TP a jugadores y a lugares guardados",
+        id = "tp", group = "Movimiento", title = "TP", desc = "TP a jugadores y a lugares guardados",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() cancel = true end,
@@ -2774,7 +2802,7 @@ end)()
     win.onOpen = function() refreshSteal() end
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
     PIA.registerModule{
-        id = "caos", title = "Caos kit", desc = "Robar carros, dano a carros, escape y panel de proximidad",
+        id = "caos", group = "Carros", title = "Caos kit", desc = "Robar carros, dano a carros, escape y panel de proximidad",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() cancelSeq = true setHighlight(nil) end,
@@ -3010,6 +3038,11 @@ end)()
             PIA.tp.cancel() -- si estaba intentando el TP, se corta al apagar
         end -- las que ya existen se asumen desbloqueadas: no se les manda F
     end)
+    switchRow(r1, "Anti-AFK", "Evita que Roblox te saque por inactividad", (CFG.ex and CFG.ex.afk) == true, function(v)
+        if type(CFG.ex) ~= "table" then CFG.ex = {} end
+        CFG.ex.afk = v
+        saveCfg()
+    end)
     local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
     new("UIGridLayout",{CellSize=UDim2.new(1/3,-4,0,32),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
     Button(grid,"COMPRAR 1",{prim=true,size=UDim2.new(1/3,-4,0,32)},function() task.spawn(buyOne, true) end).LayoutOrder = 1
@@ -3043,7 +3076,7 @@ end)()
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
 
     PIA.registerModule{
-        id = "farm", title = "Autofarm", desc = "Impresoras de dinero en automatico",
+        id = "farm", group = "Autofarm", title = "Autofarm", desc = "Impresoras de dinero en automatico",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() autoP = false if trackConn then trackConn:Disconnect() end end,
@@ -3075,7 +3108,7 @@ end)()
     local DEFAULTS = {
         enabled = false, autoDrop = true, hpPct = 15, resetOnLow = true, resetDelay = .2,
         resetRetry = .5, resetTries = 8, resetOnDeath = true, autoRecover = true, myRank = -1,
-        innocent = false, innocentPct = 50,
+        innocent = false, innocentPct = 50, keepTeam = true,
     }
     if type(CFG.dr) ~= "table" then CFG.dr = {} end
     local DR = {}
@@ -3356,11 +3389,13 @@ end)()
         return names
     end
 
+    local prevTeam, wantTeam = nil, nil
     local resetBusy = false
     -- Fires SetTeam at a non-full team every resetRetry seconds until the character is replaced.
     local function requestReset(reason)
         if resetBusy then return false end
         resetBusy = true
+        if DR.keepTeam then wantTeam = wantTeam or prevTeam end
         local replaced = false
         local conn = pl.CharacterAdded:Connect(function() replaced = true end)
         local tries, fires = 0, {}
@@ -3383,11 +3418,52 @@ end)()
         log("Reset " .. (replaced and "OK (character replaced)" or "did not replace the character"))
         return replaced
     end
+    -- Equipo al que volver: el que tenias antes del reset o de morir (si tiene espacio; si no, te quedas en el que el reset eligio)
+    task.spawn(function()
+        while alive() do
+            local ch = pl.Character
+            local h = ch and ch:FindFirstChildOfClass("Humanoid")
+            if h and h.Health > 0 and not wantTeam then
+                local t = currentTeam()
+                if t and t ~= "nil" and t ~= "" then prevTeam = t end
+            end
+            task.wait(.5)
+        end
+    end)
+    local function teamOk(name)
+        local c = readCaps()[name]
+        return c ~= nil and c.max ~= nil and c.count < c.max and not teamBlocked(name)
+    end
+    -- Salir del menu: SwitchPage("HUD") devuelve la camara (fix aportado por el usuario)
+    local function exitMenu()
+        local ok = pcall(function()
+            local ui = pl:WaitForChild("PlayerGui"):WaitForChild("UI")
+            local handler = require(ui:WaitForChild("UIHandler"))
+            local deadline = os.clock() + 8
+            while os.clock() < deadline do
+                task.wait(.2)
+                local h = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+                if pl:GetAttribute("Loaded") == true and h and h.Health > 0 then
+                    handler.SwitchPage("HUD")
+                    return
+                end
+            end
+        end)
+        if not ok then log("exitMenu fallo") end
+    end
     local function spawnFlow(tag)
         log("spawnFlow (" .. tag .. ") Team=" .. currentTeam())
         if MenuFocus then pcall(function() MenuFocus:FireServer() end) end
         hideTeamUI()
+        local want = wantTeam
+        wantTeam = nil
+        if DR.keepTeam and want and currentTeam() ~= want and teamOk(want) and SetTeam then
+            pcall(function() SetTeam:FireServer(want) end)
+            waitUntil(function() return currentTeam() == want end, 1.5, .05)
+            log("Volver a equipo " .. want .. " -> " .. currentTeam())
+        end
         if OnSpawn then pcall(function() OnSpawn:FireServer(GAME.spawn_key) end) end
+        task.spawn(exitMenu)
         task.wait(.06)
         local ch = pl.Character
         local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
@@ -3531,6 +3607,8 @@ end)()
     -- ===== Inocente: guardar TODO al instante =====
     -- Si Store deja algo sin guardar (p. ej. estas buscado y el juego no deja), el flujo normal (soltar + reset) sigue aplicando.
     local storing = false
+    local function wantedKnown() return Stats ~= nil and Stats:FindFirstChild("Wanted") ~= nil end
+    local function wantedNow() local w = Stats and Stats:FindFirstChild("Wanted") return w ~= nil and w.Value == true end
     local function leftover()
         local n = 0
         for _, t in ipairs(getTools()) do
@@ -3563,7 +3641,7 @@ end)()
         local maxH = h.MaxHealth
         bind(h.HealthChanged, function(v)
             if not alive() or not DR.enabled or v <= 0 then return end
-            if DR.innocent and not storedThisLife and v <= maxH * DR.innocentPct / 100 then
+            if DR.innocent and not storedThisLife and not (wantedKnown() and wantedNow()) and v <= maxH * DR.innocentPct / 100 then
                 storedThisLife = true
                 task.spawn(storeAll, "inocente")
             end
@@ -3572,7 +3650,7 @@ end)()
                 droppedThisLife = true
                 log(string.format("Poca vida (%d/%d, umbral %d%%)", math.floor(v), math.floor(maxH), DR.hpPct))
                 task.spawn(function()
-                    if DR.innocent then
+                    if DR.innocent and not (wantedKnown() and wantedNow()) then
                         storedThisLife = true
                         if storeAll("poca vida") == 0 then return end -- inocente y todo guardado: no hace falta soltar ni resetear
                     end
@@ -3585,6 +3663,7 @@ end)()
         end)
         bind(h.Died, function()
             if not alive() or not DR.enabled then return end
+            if DR.keepTeam then wantTeam = wantTeam or prevTeam end
             if DR.autoDrop and not droppedThisLife then
                 droppedThisLife = true
                 task.spawn(dropFast, "died")
@@ -3614,7 +3693,7 @@ end)()
     do
         local c = card(body, "a")
         label(c, "Como funciona", 13, F.bold, 0, {LayoutOrder = 1})
-        label(c, "Cuando tu vida baje del porcentaje que elijas, el hub suelta tus armas y pide un reseteo lo mas rapido posible. Si no tienes nada que soltar, igual pide el reseteo porque es mas rapido. Al reaparecer trata de recuperar tus cosas. Con el modo inocente, si el juego te deja guardar, guarda todo al instante y no hace falta resetear. Empieza apagado: activalo abajo.", 11, F.reg, .2, {LayoutOrder = 2})
+        label(c, "Cuando tu vida baje del porcentaje que elijas, el hub suelta tus armas y pide un reseteo lo mas rapido posible. Si no tienes nada que soltar, igual pide el reseteo porque es mas rapido. Reapareces en tu mismo equipo si tiene espacio; si esta lleno te quedas en uno libre. Al reaparecer trata de recuperar tus cosas. Con el modo inocente, si el juego te deja guardar, guarda todo al instante y no hace falta resetear. Empieza apagado: activalo abajo.", 11, F.reg, .2, {LayoutOrder = 2})
     end
     local function save() saveCfg() end
     local function switch(par, text, sub, key)
@@ -3629,6 +3708,7 @@ end)()
     local r1 = rows(body)
     switch(r1, "Soltar y resetear", "Interruptor general", "enabled")
     switch(r1, "Modo inocente", "Si no estas buscado guarda TODO al instante y no resetea", "innocent")
+    switch(r1, "Volver a mi equipo", "Al reaparecer vuelves a tu equipo si tiene espacio", "keepTeam")
     switch(r1, "Soltar con poca vida", "Suelta las armas al llegar al porcentaje", "autoDrop")
     switch(r1, "Reset con poca vida", "Pide el reseteo aunque no tengas nada que soltar", "resetOnLow")
     switch(r1, "Reset al morir", "No esperar el respawn normal", "resetOnDeath")
@@ -3649,7 +3729,7 @@ end)()
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
 
     PIA.registerModule{
-        id = "dropreset", title = "Soltar / Reset", desc = "Suelta armas con poca vida, resetea y recupera",
+        id = "dropreset", group = "Supervivencia", title = "Soltar / Reset", desc = "Suelta armas con poca vida, resetea y recupera",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() DR.enabled = false end,
@@ -3660,7 +3740,7 @@ end)()
 ;(function()
     local function alive() return genv.PIA == PIA end
     local RS = game:GetService("ReplicatedStorage")
-    local KEY_URL = "" -- pagina que devuelve las claves validas, una por linea. SIN CONFIGURAR (falta la direccion)
+    local KEY_HASH = 3245259103 -- hash de la clave (no se guarda en claro)
     local DEFAULTS = { afk = false, post = true, key = "", text = "😈😈😈" }
     if type(CFG.ex) ~= "table" then CFG.ex = {} end
     local EX = {}
@@ -3699,12 +3779,9 @@ end)()
     local function checkKey(k)
         k = tostring(k or ""):gsub("%s", "")
         if k == "" then return false, "Escribe la clave" end
-        if KEY_URL == "" then return false, "Sin servidor de claves" end
-        local ok, body = pcall(function() return game:HttpGet(KEY_URL) end)
-        if not ok or type(body) ~= "string" then return false, "Sin conexion" end
-        for line in body:gmatch("[^\r\n]+") do
-            if (line:gsub("%s", "")) == k then return true end
-        end
+        local h = 5381
+        for i = 1, #k do h = (h * 33 + k:byte(i)) % 4294967296 end
+        if h == KEY_HASH then return true end
         return false, "Clave incorrecta"
     end
     local function tryKey(k, silent)
@@ -3719,7 +3796,6 @@ end)()
     local win = makeWindow("extras", "EXTRAS", 330, 420)
     local body = win.body
     local r = rows(body)
-    switchRow(r, "Anti-AFK", "Evita que Roblox te saque por inactividad", EX.afk, function(v) EX.afk = v saveCfg() end)
     switchRow(r, "Publicar al cargar", "Pone un mensaje en la app de anuncios al ejecutar", EX.post, function(v) EX.post = v saveCfg() end)
     label(body, "Mensaje al cargar", 12, F.bold, 0, {LayoutOrder = ord(body)})
     local mb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=EX.text,PlaceholderText="Tu mensaje...",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(body)},body)
@@ -3744,10 +3820,420 @@ end)()
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
 
     PIA.registerModule{
-        id = "extras", title = "Extras", desc = "Anti-AFK, mensaje, aimbot y clave",
+        id = "extras", group = "Sistema", title = "Extras", desc = "Mensaje al cargar, aimbot y clave",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() EX.afk = false end,
+    }
+end)()
+
+-- ===== Modulo ARMAS: cadencia rapida (script del usuario, con interruptor) =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local RS = game:GetService("ReplicatedStorage")
+    local Guns = RS:FindFirstChild("Guns")
+    local sharedMod = Guns and Guns:FindFirstChild("Shared")
+    local remotes = Guns and Guns:FindFirstChild("Remotes")
+    local Notify = remotes and remotes:FindFirstChild("Notify")
+    if not (sharedMod and Notify) then warn("PIA armas: no encontre ReplicatedStorage.Guns") return end
+    local okS, Shared = pcall(require, sharedMod)
+    if not okS or type(Shared) ~= "table" then warn("PIA armas: no pude cargar Guns.Shared") return end
+
+    local DEFAULTS = { enabled = false, fireMult = .5, reloadCut = .1 }
+    if type(CFG.gun) ~= "table" then CFG.gun = {} end
+    local GC = {}
+    for k, v in pairs(DEFAULTS) do
+        local got = CFG.gun[k]
+        GC[k] = (got ~= nil and type(got) == type(v)) and got or v
+    end
+    CFG.gun = GC
+
+    -- sin calibrar: mismos valores del script del usuario
+    local T = { startBurst = 99, idleReset = 1.0, minBurst = 2, backoff = 1.25, floorFire = .03, floorReload = .1 }
+    local weapons = {}
+    local s = { tool = nil, stats = nil, w = nil, conn = nil, lastAmmo = nil, count = 0, fast = true, lastShot = -10, lastFix = -10 }
+
+    local function apply()
+        local w, stats = s.w, s.stats
+        if not (w and stats) then return end
+        stats.Firerate = math.max(w.origFire * (s.fast and GC.fireMult or 1), T.floorFire)
+        stats.ReloadLength = math.max(w.origReload - GC.reloadCut, T.floorReload)
+    end
+    local function restore()
+        if s.conn then s.conn:Disconnect() s.conn = nil end
+        if s.stats and s.w then
+            pcall(function()
+                s.stats.Firerate, s.stats.ReloadLength = s.w.origFire, s.w.origReload
+            end)
+        end
+        s.tool, s.w, s.stats = nil, nil, nil
+    end
+    local function onAmmo(value)
+        local prev = s.lastAmmo
+        s.lastAmmo = value
+        local now = os.clock()
+        if prev == nil or now - s.lastFix < .2 or not s.w then return end
+        if value < prev then
+            if now - s.lastShot > T.idleReset then s.count = 0 end
+            s.count += 1
+            s.lastShot = now
+            s.fast = s.count < s.w.burst
+            apply()
+        elseif value > prev then
+            s.count, s.fast = 0, true
+            apply()
+        end
+    end
+    bind(Notify.OnClientEvent, function(kind)
+        if kind ~= "Ammo" or not s.w or not GC.enabled then return end
+        s.lastFix = os.clock()
+        if s.count <= T.minBurst then
+            GC.fireMult = math.min(1, GC.fireMult * T.backoff)
+        else
+            s.w.burst = math.max(T.minBurst, s.count - 1)
+        end
+        s.fast = false
+        apply()
+    end)
+    local function bindTool(tool)
+        if s.conn then s.conn:Disconnect() end
+        local sv = tool:WaitForChild("Stats")
+        local w = weapons[tool.Name]
+        if not w then
+            w = { origFire = sv:WaitForChild("Firerate").Value, origReload = sv:WaitForChild("ReloadLength").Value, burst = T.startBurst }
+            weapons[tool.Name] = w
+        end
+        s.tool, s.w, s.stats = tool, w, Shared.GetStats(tool)
+        s.count, s.fast = 0, true
+        local ammo = sv:WaitForChild("Ammo")
+        s.lastAmmo = ammo.Value
+        s.conn = ammo.Changed:Connect(onAmmo)
+        apply()
+    end
+    task.spawn(function()
+        while alive() do
+            if GC.enabled then
+                local char = pl.Character
+                local tool = char and char:FindFirstChildWhichIsA("Tool")
+                if tool and tool ~= s.tool and Shared.IsGun(tool) then pcall(bindTool, tool) end
+            end
+            task.wait(.25)
+        end
+    end)
+
+    local win = makeWindow("guns", "ARMAS", 330, 270)
+    local body = win.body
+    local r = rows(body)
+    switchRow(r, "Cadencia rapida", "Dispara mas rapido; se ajusta solo si el servidor corrige", GC.enabled, function(v)
+        GC.enabled = v
+        if not v then restore() end
+        saveCfg()
+    end)
+    local r2 = rows(body)
+    local c1 = makeWideRow(r2, "Recarga mas corta (s)", nil, 32)
+    Slider(c1, 0, .2, .05, GC.reloadCut, function(v) return string.format("%.2f", v) end, function(v) GC.reloadCut = v if s.w then apply() end end, saveCfg)
+    local c2 = makeWideRow(r2, "Cadencia (x del original)", nil, 32)
+    Slider(c2, .3, 1, .05, GC.fireMult, function(v) return string.format("%.2f", v) end, function(v) GC.fireMult = v if s.w then apply() end end, saveCfg)
+    win.onClose = function() if PIA._refresh then PIA._refresh() end end
+
+    PIA.registerModule{
+        id = "guns", group = "Combate", title = "Armas", desc = "Cadencia rapida y recarga mas corta",
+        set = function(on) if on then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        destroy = function() GC.enabled = false restore() end,
+    }
+end)()
+
+-- ===== Modulo ARRESTO: auto arresto de buscados (script ArrestPreArm del usuario) =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local RS = game:GetService("ReplicatedStorage")
+    local Events = RS:FindFirstChild("Events")
+    local Arrest = Events and Events:FindFirstChild("Arrest")
+    if not Arrest then warn("PIA arresto: no encontre Events.Arrest") return end
+
+    -- Valores del script del usuario: Begin con Arrest:FireServer(p,"Begin"), Final con FireServer(p,nil,nil), buscado = Stats.Wanted.Value == true
+    local MIN_HOLD = .89 -- minimo que el usuario ya probo (por debajo no se manda Final)
+    local DEFAULTS = { enabled = false, range = 50, hold = .92, dist = 6, confirm = .15, autoFinal = true, walk = true }
+    if type(CFG.ar) ~= "table" then CFG.ar = {} end
+    local AR = {}
+    for k, v in pairs(DEFAULTS) do
+        local got = CFG.ar[k]
+        AR[k] = (got ~= nil and type(got) == type(v)) and got or v
+    end
+    CFG.ar = AR
+    local ARM_TIMEOUT = 6 -- sin calibrar: si el Final no sale en este tiempo, se suelta al objetivo y se reintenta
+
+    local function rootOf(p) local c = p and p.Character return c and c:FindFirstChild("HumanoidRootPart") end
+    local function humOf(p) local c = p and p.Character return c and c:FindFirstChildOfClass("Humanoid") end
+    local function wantedOf(p)
+        local st = p and p:FindFirstChild("Stats")
+        local w = st and st:FindFirstChild("Wanted")
+        return w ~= nil and w.Value == true
+    end
+    local function aliveOf(p) local h = humOf(p) return h ~= nil and h.Health > 0 end
+    local function cuffs()
+        local function scan(par)
+            if not par then return nil end
+            for _, t in ipairs(par:GetChildren()) do
+                if t:IsA("Tool") then
+                    local n = t.Name:lower()
+                    if n:find("handcuff") or n:find("esposa") then return t end
+                end
+            end
+        end
+        return scan(pl.Character) or scan(pl:FindFirstChildOfClass("Backpack"))
+    end
+
+    local armed, target, armedAt, confirmStart = false, nil, 0, nil
+    local cool = {}
+    local function disarm(coolSecs)
+        if target and coolSecs then cool[target] = os.clock() + coolSecs end
+        armed, target, confirmStart = false, nil, nil
+        local h = humOf(pl)
+        if h then h:Move(Vector3.zero, false) end
+    end
+    local function nearestWanted()
+        local me = rootOf(pl)
+        if not me then return nil end
+        local best, bd = nil, AR.range
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= pl and aliveOf(p) and wantedOf(p) and (cool[p] or 0) < os.clock() then
+                local r = rootOf(p)
+                local d = r and (r.Position - me.Position).Magnitude or 1e9
+                if d <= bd then best, bd = p, d end
+            end
+        end
+        return best
+    end
+
+    task.spawn(function()
+        while alive() do
+            task.wait(.05)
+            local hum, me = humOf(pl), rootOf(pl)
+            if not AR.enabled or not hum or not me or hum.Health <= 0 then
+                if armed then disarm() end
+            elseif not armed then
+                local p = nearestWanted()
+                local tool = p and cuffs()
+                if p and tool then
+                    if tool.Parent ~= pl.Character then
+                        pcall(function() hum:EquipTool(tool) end)
+                        task.wait(.1)
+                    end
+                    if aliveOf(p) then
+                        pcall(function() Arrest:FireServer(p, "Begin") end)
+                        armed, target, armedAt, confirmStart = true, p, os.clock(), nil
+                    end
+                end
+            else
+                local tr = rootOf(target)
+                if not (target and target.Parent and tr and aliveOf(target) and wantedOf(target)) then
+                    disarm(2)
+                else
+                    local d = (me.Position - tr.Position).Magnitude
+                    local el = os.clock() - armedAt
+                    if d > AR.range * 1.5 or el > ARM_TIMEOUT then
+                        disarm(3)
+                    else
+                        if AR.walk then
+                            if d > AR.dist then hum:MoveTo(tr.Position) else hum:Move(Vector3.zero, false) end
+                        end
+                        local ready = d <= AR.dist and el >= math.max(AR.hold, MIN_HOLD)
+                        if ready then
+                            if not confirmStart then confirmStart = os.clock() end
+                            if os.clock() - confirmStart >= AR.confirm and AR.autoFinal then
+                                pcall(function() Arrest:FireServer(target, nil, nil) end)
+                                disarm(3)
+                            end
+                        else
+                            confirmStart = nil
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    local win = makeWindow("arrest", "ARRESTO", 340, 470)
+    local body = win.body
+    do
+        local c = card(body, "a")
+        label(c, "Como funciona", 13, F.bold, 0, {LayoutOrder = 1})
+        label(c, "Si hay alguien buscado cerca, se equipan las esposas, empieza el arresto, camina hacia el y lo termina en cuanto pasa el tiempo minimo. Solo actua sobre buscados.", 11, F.reg, .2, {LayoutOrder = 2})
+    end
+    local function save() saveCfg() end
+    local r1 = rows(body)
+    switchRow(r1, "Auto arresto", "Arresta buscados dentro del rango", AR.enabled, function(v) AR.enabled = v if not v then disarm() end save() end)
+    switchRow(r1, "Terminar solo", "Manda el Final cuando todo esta listo", AR.autoFinal, function(v) AR.autoFinal = v save() end)
+    switchRow(r1, "Caminar hacia el", "Se acerca solo al buscado", AR.walk, function(v) AR.walk = v save() end)
+    local r2 = rows(body)
+    local function slider(par, text, key, min, max, step, fmt)
+        local c = makeWideRow(par, text, nil, 32)
+        Slider(c, min, max, step, AR[key], function(v) return string.format(fmt, v) end, function(v) AR[key] = math.floor(v * 1000 + .5) / 1000 end, save)
+    end
+    slider(r2, "Rango de deteccion (studs)", "range", 10, 100, 5, "%d")
+    local tech = rows(body)
+    slider(tech, "Tiempo de arresto (s)", "hold", MIN_HOLD, 1.8, .01, "%.2f")
+    slider(tech, "Distancia para terminar", "dist", 2, 14, 1, "%d")
+    slider(tech, "Confirmacion (s)", "confirm", 0, 1, .05, "%.2f")
+    local note = label(body, "Tiempo, distancia y confirmacion se desbloquean con la clave (ventana Extras).", 11, F.reg, .28, {LayoutOrder = ord(body)})
+    local function gate(on) tech.Visible = on note.Visible = not on end
+    UI.logSubs[#UI.logSubs+1] = gate
+    gate(UI.logOn)
+    win.onClose = function() if PIA._refresh then PIA._refresh() end end
+
+    PIA.registerModule{
+        id = "arrest", group = "Combate", title = "Auto arresto", desc = "Arresta buscados cercanos",
+        set = function(on) if on then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        destroy = function() AR.enabled = false disarm() end,
+    }
+end)()
+
+-- ===== Modulo ESP: resaltado por equipo o por estado =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local DEFAULTS = { mode = "teams", active = false, manual = false, key = "J" }
+    if type(CFG.esp) ~= "table" then CFG.esp = {} end
+    local E = {}
+    for k, v in pairs(DEFAULTS) do
+        local got = CFG.esp[k]
+        E[k] = (got ~= nil and type(got) == type(v)) and got or v
+    end
+    if E.mode ~= "teams" and E.mode ~= "state" then E.mode = "teams" end
+    CFG.esp = E
+
+    -- Colores por equipo (nombres normalizados, en ingles y como se ven en espanol). Equipos no listados: gris claro.
+    local TEAM_COLORS = {
+        civilian = Color3.fromRGB(255, 255, 255), civil = Color3.fromRGB(255, 255, 255),
+        police = Color3.fromRGB(0, 40, 170), policia = Color3.fromRGB(0, 40, 170),
+        military = Color3.fromRGB(20, 90, 30), militar = Color3.fromRGB(20, 90, 30),
+        paramedic = Color3.fromRGB(255, 105, 180), paramedico = Color3.fromRGB(255, 105, 180),
+        armsdealer = Color3.fromRGB(150, 80, 220), vendedordearmas = Color3.fromRGB(150, 80, 220),
+        crook = Color3.fromRGB(140, 90, 40), criminal = Color3.fromRGB(140, 90, 40),
+        luxurycardealer = Color3.fromRGB(230, 190, 40), luxurycar = Color3.fromRGB(230, 190, 40),
+        heavyarmsdealer = Color3.fromRGB(110, 40, 160), vendedordearmaspesadas = Color3.fromRGB(110, 40, 160),
+        mi5 = Color3.fromRGB(100, 110, 130),
+    }
+    local DEFAULT_COLOR = Color3.fromRGB(190, 190, 190)
+    local C_INNOCENT, C_WANTED, C_FUGITIVE = Color3.fromRGB(120, 255, 140), Color3.fromRGB(230, 30, 30), Color3.fromRGB(255, 140, 0)
+    -- Como se marca "fugitivo" NO esta verificado: se busca un valor con alguno de estos nombres en Stats del jugador
+    local FUGITIVE_NAMES = { "fugitive", "fugitivo", "escaped" }
+    local function norm(n) return (tostring(n):lower():gsub("[^%w]", "")) end
+
+    local function teamNameOf(p)
+        local st = p:FindFirstChild("Stats")
+        local t = st and st:FindFirstChild("Team")
+        if t and t.Value ~= nil and tostring(t.Value) ~= "" then return tostring(t.Value) end
+        return p.Team and p.Team.Name or nil
+    end
+    local function wantedOf(p)
+        local st = p:FindFirstChild("Stats")
+        local w = st and st:FindFirstChild("Wanted")
+        return w ~= nil and w.Value == true
+    end
+    local function fugitiveOf(p)
+        local st = p:FindFirstChild("Stats")
+        if st then
+            for _, c in ipairs(st:GetChildren()) do
+                if c:IsA("ValueBase") then
+                    local n = c.Name:lower()
+                    for _, fn in ipairs(FUGITIVE_NAMES) do
+                        if n == fn and c.Value == true then return true end
+                    end
+                end
+            end
+        end
+        for _, fn in ipairs(FUGITIVE_NAMES) do
+            if p:GetAttribute(fn) == true then return true end
+        end
+        return false
+    end
+    local function colorFor(p)
+        if E.mode == "state" then
+            if fugitiveOf(p) then return C_FUGITIVE end
+            if wantedOf(p) then return C_WANTED end
+            return C_INNOCENT
+        end
+        local tn = teamNameOf(p)
+        return (tn and TEAM_COLORS[norm(tn)]) or DEFAULT_COLOR
+    end
+
+    local host
+    do
+        local ok, h = pcall(function() return gethui and gethui() end)
+        host = (ok and h) or game:GetService("CoreGui")
+    end
+    local folder = new("Folder", {Name = "PIA_ESP"}, host)
+    local hls = {}
+    local function clear()
+        for p, h in pairs(hls) do pcall(function() h:Destroy() end) hls[p] = nil end
+    end
+    local function refresh()
+        for p, h in pairs(hls) do
+            if not p.Parent or not p.Character then pcall(function() h:Destroy() end) hls[p] = nil end
+        end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= pl and p.Character then
+                local h = hls[p]
+                if not h or not h.Parent then
+                    h = new("Highlight", {FillTransparency = .55, OutlineTransparency = 0, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop}, folder)
+                    hls[p] = h
+                end
+                if h.Adornee ~= p.Character then h.Adornee = p.Character end
+                local c = colorFor(p)
+                h.FillColor, h.OutlineColor = c, c
+            end
+        end
+    end
+    task.spawn(function()
+        while alive() do
+            if E.active then pcall(refresh) elseif next(hls) then clear() end
+            task.wait(.3)
+        end
+    end)
+
+    local win = makeWindow("esp", "ESP", 330, 380)
+    local body = win.body
+    local mainSw
+    local function setActive(v)
+        E.active = v
+        if mainSw then mainSw.set(v) end
+        if not v then clear() end
+        saveCfg()
+    end
+    local r0 = rows(body)
+    local c0 = makeWideRow(r0, "Que mostrar", "Equipos: color por equipo. Estado: inocente (verde), buscado (rojo), fugitivo (naranja). No se combinan.")
+    Segmented(c0, {{"teams", "Equipos"}, {"state", "Estado"}}, E.mode, function(id) E.mode = id clear() saveCfg() end)
+    local r1 = rows(body)
+    mainSw = switchRow(r1, "ESP activo", nil, E.active, function(v) E.active = v if not v then clear() end saveCfg() end)
+    local btn, keySeg
+    switchRow(r1, "Manual", "Se prende y apaga con un boton (celular) o una tecla (PC)", E.manual, function(v)
+        E.manual = v
+        if btn then btn.Visible = v and UIS.TouchEnabled end
+        saveCfg()
+    end)
+    local c1 = makeWideRow(r1, "Tecla (PC)", nil)
+    Segmented(c1, {{"J", "Tecla J"}, {"RC", "Click derecho"}}, E.key, function(id) E.key = id saveCfg() end)
+
+    -- Boton flotante para celular
+    btn = new("TextButton", {Text = "ESP", Font = F.bold, TextSize = 12, TextColor3 = white, AutoButtonColor = true, BackgroundColor3 = black, BackgroundTransparency = .35, Size = UDim2.fromOffset(46, 46), Position = UDim2.new(1, -62, .55, 0), Visible = E.manual and UIS.TouchEnabled, ZIndex = 15}, root)
+    corner(btn, "full")
+    btn.MouseButton1Click:Connect(function() setActive(not E.active) end)
+    bind(UIS.InputBegan, function(io, gp)
+        if gp or not alive() or not E.manual or UIS:GetFocusedTextBox() then return end
+        if (E.key == "J" and io.KeyCode == Enum.KeyCode.J) or (E.key == "RC" and io.UserInputType == Enum.UserInputType.MouseButton2) then
+            setActive(not E.active)
+        end
+    end)
+    win.onClose = function() if PIA._refresh then PIA._refresh() end end
+
+    PIA.registerModule{
+        id = "esp", group = "Vision", title = "ESP", desc = "Resalta jugadores por equipo o estado",
+        set = function(on) if on then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        destroy = function() E.active = false clear() pcall(function() folder:Destroy() btn:Destroy() end) end,
     }
 end)()
 
