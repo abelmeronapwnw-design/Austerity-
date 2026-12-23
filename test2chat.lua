@@ -1366,7 +1366,7 @@ end
     local DEFAULTS = {
         ver = 3, height = 110, fallVel = 60, speed = .25,
         offsetY = 4, successDist = 30, telemetry = true,
-        airWait = .8, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
+        airWait = .7, spamSecs = 3, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
     }
 
     -- Config + migracion desde fall_tp_v3.json (solo la primera vez)
@@ -1556,6 +1556,7 @@ end
                     if not hrp then return end
                 end
                 -- subida verificada: si el juego no la acepto (sigue abajo) se repite antes de seguir
+                local yBase = hrp.Position.Y
                 for _ = 1, 6 do
                     local y0 = hrp.Position.Y
                     pcall(function() c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CF.height, 0))) end)
@@ -1570,6 +1571,15 @@ end
                 while os.clock() - ta < CF.airWait do
                     if cancel or not alive() then return end
                     RunService.Heartbeat:Wait()
+                end
+                do -- si el juego no mantuvo la subida (se desincronizo), se repite la ronda sin gastar spam
+                    local _, hA, hrpA = getChar()
+                    if not (hA and hrpA) or hA.Health <= 0 then return end
+                    if hrpA.Position.Y < yBase + CF.height * .4 then
+                        if UI.tpBlack then UI.tpBlack(false) end
+                        setStatus(string.format("Intento %d | la subida no se mantuvo, repito", round), "run")
+                        continue
+                    end
                 end
                 local tStart, phaseB, lastPush = os.clock(), nil, 0
                 local dest
@@ -2467,6 +2477,13 @@ end)()
         end
     end
 
+    -- TP con subida (el mismo metodo de la ventana TP), hasta llegar o hasta que se cancele
+    local function air_tp(dest, tag)
+        local tp = PIA.tp
+        if not tp then return direct_tp(dest, tag) end
+        return tp.runTP(function() return dest end, tag, function() return cancelSeq end) == true
+    end
+
     -- DANO: fall/spam TP a la zona -> agarrar carro -> enderezar -> daño (melee si hay Machete, si no choque) hasta fuego
     local function damageCar()
         if busy or not ready() then return end
@@ -2477,7 +2494,7 @@ end)()
             log("=== DANO: " .. car.Name .. " ===")
             if not unsit() then log("DANO: no logre bajarme") return end
             log("1/5 TP a la zona")
-            if not direct_tp(K.safePos, "zona") then log("DANO: no llegue a la zona") return end
+            if not air_tp(K.safePos, "zona") then log("DANO: no llegue a la zona") return end
             task.wait(.4)
             log("2/5 agarrando carro")
             if not bringToAnchor(car, K.safePos) then log("DANO: no agarre el carro") return end
