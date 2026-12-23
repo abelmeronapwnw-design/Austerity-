@@ -1,53 +1,1282 @@
 -- ============================================================================
---  CAOS KIT v1 · DELTA
---  Orbe CX -> panel propio (CARRO + BOMBA con lista de victimas)
---  Panel flotante de 4 botones al acercarte a un carro + highlight naranja
---  Nada de esto vive dentro del FALL TP.
+--  FALL TP v3 + CAOS KIT v2  ·  DELTA / MOBILE  ·  UN SOLO SCRIPT, DOS ORBES
 -- ----------------------------------------------------------------------------
---  Confirmado en juego:
---   Interact(DriveSeat,"E") subir/manejar | Interact(PassengerSeat,"E") viajero
---   Interact(PassengerSeat,"F") bloquear/desbloquear | Interact(Seat dummy,"V") tienda
---   PassengerSeat es clase Seat bajo car.Body.<nombre>  (NO VehicleSeat)
---   Agarrar = TP crudo + "E" en el mismo frame + spam 8 frames
---   Dano real = avanzar / freno seco / reversa / freno seco hasta 15% HP
+--  v2: montaje por Seat:Sit(humanoid) (ignora el bloqueo del dueno), TP de
+--      proximidad a la distancia real del panel, escape con reintentos,
+--      bomba con 3 modos de seleccion, fall TP verificado y dano adaptativo.
 -- ============================================================================
+
+local GEN_KEY, CONN_KEY = "__FALLTP_GEN", "__FALLTP_CONNS"
+_G[GEN_KEY] = (tonumber(_G[GEN_KEY]) or 0) + 1
+local GEN = _G[GEN_KEY]
+local function alive() return _G[GEN_KEY] == GEN end
+
+if type(_G[CONN_KEY]) == "table" then
+    for _, c in ipairs(_G[CONN_KEY]) do pcall(function() c:Disconnect() end) end
+end
+_G[CONN_KEY] = {}
+local CONNS = _G[CONN_KEY]
+local function bind(sig, fn)
+    local ok, c = pcall(function() return sig:Connect(fn) end)
+    if ok and c then table.insert(CONNS, c) return c end
+end
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
 local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 
-local CFG = {
+-- ============================ PALETA ========================================
+local C = {
+    void    = Color3.fromRGB(9, 11, 19),
+    bg      = Color3.fromRGB(16, 19, 31),
+    surface = Color3.fromRGB(24, 28, 45),
+    raise   = Color3.fromRGB(33, 39, 60),
+    track   = Color3.fromRGB(45, 52, 78),
+    line    = Color3.fromRGB(58, 67, 99),
+    cyan    = Color3.fromRGB(0, 209, 255),
+    blue    = Color3.fromRGB(66, 122, 255),
+    violet  = Color3.fromRGB(160, 94, 255),
+    lime    = Color3.fromRGB(128, 255, 126),
+    green   = Color3.fromRGB(0, 206, 132),
+    amber   = Color3.fromRGB(255, 187, 56),
+    orange  = Color3.fromRGB(255, 132, 40),
+    red     = Color3.fromRGB(255, 76, 96),
+    text    = Color3.fromRGB(237, 242, 255),
+    muted   = Color3.fromRGB(154, 165, 194),
+}
+
+local function new(cls, props, parent)
+    local o = Instance.new(cls)
+    for k, v in pairs(props) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+local function corner(p, r) return new("UICorner", {CornerRadius = UDim.new(0, r or 8)}, p) end
+local function stroke(p, col, t, tr)
+    return new("UIStroke", {Color = col or C.line, Thickness = t or 1, Transparency = tr or 0}, p)
+end
+local function grad(p, a, b, rot)
+    return new("UIGradient", {Color = ColorSequence.new(a, b), Rotation = rot or 0}, p)
+end
+local function pad(p, l, r, t, b)
+    return new("UIPadding", {
+        PaddingLeft = UDim.new(0, l or 0), PaddingRight = UDim.new(0, r or 0),
+        PaddingTop = UDim.new(0, t or 0), PaddingBottom = UDim.new(0, b or 0),
+    }, p)
+end
+local function lbl(parent, text, x, y, w, h, size, color, font, z, align)
+    return new("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+        Text = text, TextColor3 = color or C.text, TextSize = size or 12,
+        Font = font or Enum.Font.Gotham,
+        TextXAlignment = align or Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = z or 5,
+    }, parent)
+end
+
+local setStatus
+local runTP
+
+local function btn(parent, text, x, y, w, h, color, textColor, size, z, fn)
+    local b = new("TextButton", {
+        Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+        BackgroundColor3 = color, Text = text, TextColor3 = textColor or C.text,
+        TextSize = size or 12, Font = Enum.Font.GothamBold,
+        AutoButtonColor = false, ZIndex = z or 6,
+    }, parent)
+    corner(b, 8)
+    b:SetAttribute("Base", color)
+    bind(b.MouseButton1Down, function()
+        b.BackgroundColor3 = b:GetAttribute("Base"):Lerp(Color3.new(1, 1, 1), 0.22)
+    end)
+    local function restore() b.BackgroundColor3 = b:GetAttribute("Base") end
+    bind(b.MouseButton1Up, restore)
+    bind(b.MouseLeave, restore)
+    if fn then
+        bind(b.MouseButton1Click, function()
+            task.spawn(function()
+                local ok, err = pcall(fn)
+                if not ok and setStatus then setStatus("Error: " .. tostring(err), "bad") end
+            end)
+        end)
+    end
+    return b
+end
+local function recolor(b, col)
+    b:SetAttribute("Base", col)
+    b.BackgroundColor3 = col
+end
+local function tween(o, t, props, style)
+    pcall(function()
+        TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+    end)
+end
+
+-- ============================ ESTADO ========================================
+local DEFAULTS = {
+    attempts = 40, height = 80, fallVel = 60, speed = 1.0,
+    preFrames = 1, postFrames = 3, delayMs = 0, offsetY = 4,
+    successDist = 30, landVel = 0, burst = 1, fallsPerAttempt = 1,
+    escalate = true, telemetry = true, snap = true, uiScale = 1.0,
+}
+local CFG = {}
+for k, v in pairs(DEFAULTS) do CFG[k] = v end
+
+local K = {
+    scanRange      = 1e6,
     proxDistance   = 45,
+    proxActionDist = 45,   -- el TP llega hasta donde aparece el panel
     proxRefresh    = 0.15,
+    carPickRefresh = 1.2,
     stealRadius    = 250,
     escapeCarDist  = 150,
-    crashSpeed     = 140,
+    crashSpeedMin  = 60,   -- arranca lento
+    crashStep      = 15,   -- sube solo si el carro deja de perder vida
+    crashSpeedMax  = 300,
     crashTime      = 0.6,
-    crashMaxCycles = 60,
+    crashPause     = 0.15,
+    crashMaxCycles = 90,
+    driftLimit     = 500,
     carMaxHP       = 1800,
     firePercent    = 15,
     liftHeight     = 100,
     launchSpeed    = 300,
-    fallAttempts   = 40,
-    height         = 80,
-    fallVel        = 60,
-    successDist    = 30,
-    bombWait       = 1.0,
+    bombWait       = 0.5,
+    sitTries       = 4,
 }
 local SAFE_POS = Vector3.new(1250, 42, 1712)
 
+local PRESETS = {
+    ORIGINAL = {attempts = 40, height = 80, fallVel = 60, speed = 1.0, preFrames = 1, postFrames = 3,
+        delayMs = 0, offsetY = 4, successDist = 30, landVel = 0, burst = 1, fallsPerAttempt = 1, escalate = true},
+    RAPIDO = {attempts = 30, height = 60, fallVel = 85, speed = 2.0, preFrames = 1, postFrames = 2,
+        delayMs = 0, offsetY = 4, successDist = 30, landVel = -60, burst = 2, fallsPerAttempt = 1, escalate = false},
+    TURBO = {attempts = 60, height = 42, fallVel = 120, speed = 3.5, preFrames = 1, postFrames = 1,
+        delayMs = 0, offsetY = 3, successDist = 36, landVel = -60, burst = 3, fallsPerAttempt = 1, escalate = false},
+    PRECISO = {attempts = 90, height = 130, fallVel = 48, speed = 0.75, preFrames = 3, postFrames = 8,
+        delayMs = 60, offsetY = 4, successDist = 18, landVel = 0, burst = 1, fallsPerAttempt = 2, escalate = true},
+}
+
+local selected = nil
+local posCache = {}
+local places = {}
+local placeRows = {}
+local running, cancel = false, false
+local busy, cancelSeq = false, false
+local tele = {}
+local bestDist, lastDist, runT0, runAttempt = math.huge, math.huge, 0, 0
+local placeSort = "name"
+local undoBuf, undoUntil = nil, 0
+local docked = nil
+local SAVE_FILE = "fall_tp_v3.json"
+
+local PW, PH = 300, 440
+local root, panel, uiScale, header, peekBtn, orb, orbLbl, orbRing
+local stateLbl, timeLbl, metaLbl, progFill, teleFrame, teleBars = nil, nil, nil, nil, nil, {}
+local tabP, tabL, tabA, btnTabP, btnTabL, btnTabA
+local targetLbl, searchBox, playerList, primaryBtn, velChip
+local nameBox, placeList, placeInfo, sortBtn, nearBtn
+local cfgScroll, quick = {}, {}
+local stopBtn, streaks = nil, {}
+local sliderSync = {}
+local currentTab = "p"
+
+-- ============================ PERSISTENCIA ==================================
+local saveQueued = false
+local function doSave()
+    pcall(function()
+        if not writefile then return end
+        local pl = {}
+        for _, e in ipairs(places) do
+            pl[#pl + 1] = {n = e.name, x = e.pos.X, y = e.pos.Y, z = e.pos.Z}
+        end
+        local ui = {}
+        if root and orb then
+            ui = {
+                px = root.Position.X.Offset, py = root.Position.Y.Offset,
+                ox = orb.Position.X.Offset, oy = orb.Position.Y.Offset,
+                s = CFG.uiScale, tab = currentTab, dock = docked,
+            }
+        end
+        writefile(SAVE_FILE, HttpService:JSONEncode({cfg = CFG, places = pl, ui = ui}))
+    end)
+end
+local function queueSave()
+    if saveQueued then return end
+    saveQueued = true
+    task.delay(0.6, function()
+        saveQueued = false
+        if alive() then doSave() end
+    end)
+end
+local function loadSave()
+    pcall(function()
+        if not (isfile and readfile and isfile(SAVE_FILE)) then return end
+        local d = HttpService:JSONDecode(readfile(SAVE_FILE))
+        if type(d) ~= "table" then return end
+        if type(d.cfg) == "table" then
+            for k, v in pairs(DEFAULTS) do
+                local got = d.cfg[k]
+                if got ~= nil and type(got) == type(v) then CFG[k] = got end
+            end
+        end
+        if type(d.places) == "table" then
+            for _, e in ipairs(d.places) do
+                if type(e) == "table" and e.n and e.x and e.y and e.z then
+                    places[#places + 1] = {name = tostring(e.n), pos = Vector3.new(e.x, e.y, e.z)}
+                end
+            end
+        end
+        if type(d.ui) == "table" then
+            _G.__FALLTP_UI = d.ui
+        end
+    end)
+end
+loadSave()
+
+-- ============================ HELPERS DE PERSONAJE ==========================
+local function getChar()
+    local c = LP.Character
+    return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+end
+local function getTargetPos()
+    if not selected or not selected.Parent then return nil end
+    local c = selected.Character
+    if c then
+        local h = c:FindFirstChild("HumanoidRootPart")
+            or c:FindFirstChild("UpperTorso")
+            or c:FindFirstChild("Head")
+        if h then return h.Position end
+    end
+    return posCache[selected.UserId]
+end
+local function playerGetter()
+    if not selected or not selected.Parent then return nil end
+    return getTargetPos()
+end
+
+task.spawn(function()
+    while alive() do
+        task.wait(0.25)
+        for _, pl in ipairs(Players:GetPlayers()) do
+            if pl ~= LP and pl.Character then
+                local hrp = pl.Character:FindFirstChild("HumanoidRootPart")
+                if hrp then posCache[pl.UserId] = hrp.Position end
+            end
+        end
+    end
+end)
+
+-- ============================ STATUS ========================================
+local stateKind = "idle"
+setStatus = function(txt, kind)
+    stateKind = kind or "idle"
+    if not stateLbl then return end
+    stateLbl.Text = txt
+    local col = C.cyan
+    if kind == "ok" then col = C.lime
+    elseif kind == "bad" then col = C.red
+    elseif kind == "run" then col = C.amber end
+    stateLbl.TextColor3 = col
+    if orbRing then orbRing.Color = col end
+end
+
+local function fmtDist(d)
+    if d == math.huge then return "--" end
+    return string.format("%.0f", d)
+end
+
+local function pushTele(d)
+    tele[#tele + 1] = d
+    while #tele > 28 do table.remove(tele, 1) end
+end
+
+local function drawTele()
+    if not teleFrame then return end
+    teleFrame.Visible = CFG.telemetry
+    local sd = math.max(5, CFG.successDist)
+    for i = 1, 28 do
+        local bar = teleBars[i]
+        if bar then
+            local d = tele[i - (28 - #tele)]
+            if d then
+                local f = math.clamp(d / (sd * 4), 0, 1)
+                local h = 3 + math.floor(f * 19 + 0.5)
+                bar.Size = UDim2.fromOffset(8, h)
+                bar.Position = UDim2.fromOffset(3 + (i - 1) * 10, 23 - h)
+                bar.BackgroundColor3 = (d <= sd) and C.lime
+                    or (d <= sd * 2) and C.cyan
+                    or (d <= sd * 4) and C.amber or C.red
+                bar.BackgroundTransparency = 0.15
+            else
+                bar.Size = UDim2.fromOffset(8, 2)
+                bar.Position = UDim2.fromOffset(3 + (i - 1) * 10, 21)
+                bar.BackgroundColor3 = C.track
+                bar.BackgroundTransparency = 0.35
+            end
+        end
+    end
+end
+
+-- ============================ POINTER UNICO =================================
+local pointer = nil
+local function v2(p) return Vector2.new(p.X, p.Y) end
+
+local function releasePointer(inp, cancelled)
+    if pointer and pointer.input == inp then
+        local p = pointer
+        pointer = nil
+        if p.onEnd then pcall(p.onEnd, p, cancelled) end
+    end
+end
+local function claim(inp, payload)
+    if pointer then return false end
+    payload.input = inp
+    payload.t0 = os.clock()
+    payload.moved = false
+    payload.start = v2(inp.Position)
+    pointer = payload
+    bind(inp.Changed, function()
+        if inp.UserInputState == Enum.UserInputState.End
+            or inp.UserInputState == Enum.UserInputState.Cancel then
+            releasePointer(inp, inp.UserInputState == Enum.UserInputState.Cancel)
+        end
+    end)
+    return true
+end
+local function isInputActive(inp)
+    return inp.UserInputType == Enum.UserInputType.MouseButton1
+        or inp.UserInputType == Enum.UserInputType.Touch
+end
+bind(UIS.InputChanged, function(inp)
+    if not pointer or inp ~= pointer.input then return end
+    local d = v2(inp.Position) - pointer.start
+    if math.abs(d.X) + math.abs(d.Y) > 6 then pointer.moved = true end
+    if pointer.onMove then pcall(pointer.onMove, pointer, inp, d) end
+end)
+bind(UIS.InputEnded, function(inp) releasePointer(inp, false) end)
+bind(UIS.WindowFocusReleased, function()
+    if pointer then local p = pointer pointer = nil if p.onEnd then pcall(p.onEnd, p, true) end end
+end)
+
+-- ============================ VIEWPORT / LAYOUT =============================
+local function viewport()
+    local cam = workspace.CurrentCamera
+    return cam and cam.ViewportSize or Vector2.new(1280, 720)
+end
+local function applyScale(s)
+    CFG.uiScale = math.clamp(math.floor(s * 20 + 0.5) / 20, 0.6, 1.4)
+    if uiScale then uiScale.Scale = CFG.uiScale end
+    if cScale then cScale.Scale = CFG.uiScale end
+    if root then root.Size = UDim2.fromOffset(PW * CFG.uiScale, PH * CFG.uiScale) end
+end
+local function clampPanel(x, y)
+    local vp = viewport()
+    local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
+    local keep = 42
+    return math.clamp(x, -(w - keep), vp.X - keep), math.clamp(y, 2, vp.Y - keep)
+end
+local function setPanelPos(x, y)
+    root.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
+end
+local function updatePeek()
+    if not peekBtn then return end
+    local vp = viewport()
+    local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
+    local x = root.AbsolutePosition.X
+    if x < -w * 0.4 then
+        docked = "left"
+    elseif x > vp.X - w * 0.4 then
+        docked = "right"
+    else
+        docked = nil
+    end
+    peekBtn.Visible = docked ~= nil
+    if docked == "left" then
+        peekBtn.Position = UDim2.fromOffset(PW - 34, 0)
+        peekBtn.Text = "<"
+    elseif docked == "right" then
+        peekBtn.Position = UDim2.fromOffset(0, 0)
+        peekBtn.Text = ">"
+    end
+    peekBtn.Size = UDim2.fromOffset(34, PH)
+end
+local function snapPanel()
+    updatePeek()
+    if not CFG.snap or not docked then return end
+    local vp = viewport()
+    local w = root.AbsoluteSize.X
+    local y = root.AbsolutePosition.Y
+    local target = (docked == "left") and -(w - 34) or (vp.X - 34)
+    tween(root, 0.16, {Position = UDim2.fromOffset(target, y)})
+    task.delay(0.18, function() if alive() then updatePeek() queueSave() end end)
+end
+local function undock()
+    local vp = viewport()
+    local w = root.AbsoluteSize.X
+    local y = root.AbsolutePosition.Y
+    local x = (docked == "left") and 10 or (vp.X - w - 10)
+    x, y = clampPanel(x, y)
+    tween(root, 0.2, {Position = UDim2.fromOffset(x, y)})
+    docked = nil
+    if peekBtn then peekBtn.Visible = false end
+    task.delay(0.22, function() if alive() then updatePeek() queueSave() end end)
+end
+local function dockNearest()
+    local vp = viewport()
+    local w = root.AbsoluteSize.X
+    local x, y = root.AbsolutePosition.X, root.AbsolutePosition.Y
+    local side = (x + w / 2 < vp.X / 2) and "left" or "right"
+    local target = (side == "left") and -(w - 34) or (vp.X - 34)
+    tween(root, 0.2, {Position = UDim2.fromOffset(target, y)})
+    docked = side
+    task.delay(0.22, function() if alive() then updatePeek() queueSave() end end)
+end
+local function clampOrb()
+    local vp = viewport()
+    local x, y = orb.AbsolutePosition.X, orb.AbsolutePosition.Y
+    orb.Position = UDim2.fromOffset(math.clamp(x, 4, vp.X - 50), math.clamp(y, 4, vp.Y - 50))
+end
+local function snapOrb()
+    if not CFG.snap then return end
+    local vp = viewport()
+    local x, y = orb.AbsolutePosition.X, orb.AbsolutePosition.Y
+    local target = (x + 23 < vp.X / 2) and 6 or (vp.X - 52)
+    tween(orb, 0.18, {Position = UDim2.fromOffset(target, math.clamp(y, 6, vp.Y - 52))})
+    task.delay(0.2, function() if alive() then queueSave() end end)
+end
+
+-- ============================ ARRASTRE 1:1 ==================================
+local function attachDrag(handle, target, opts)
+    opts = opts or {}
+    bind(handle.InputBegan, function(inp)
+        if not isInputActive(inp) then return end
+        local abs = Vector2.new(target.AbsolutePosition.X, target.AbsolutePosition.Y)
+        claim(inp, {
+            kind = opts.kind or "drag",
+            grab = v2(inp.Position) - abs,
+            onMove = function(p, input)
+                if not p.moved then return end
+                local want = v2(input.Position) - p.grab
+                if opts.clampFn then
+                    local cx, cy = opts.clampFn(want.X, want.Y)
+                    target.Position = UDim2.fromOffset(math.floor(cx + 0.5), math.floor(cy + 0.5))
+                else
+                    target.Position = UDim2.fromOffset(math.floor(want.X + 0.5), math.floor(want.Y + 0.5))
+                end
+                if opts.onMove then opts.onMove() end
+            end,
+            onEnd = function(p, cancelled)
+                if not p.moved and opts.onTap then
+                    opts.onTap()
+                elseif p.moved then
+                    if opts.onDrop then opts.onDrop() end
+                    queueSave()
+                end
+            end,
+        })
+    end)
+end
+
+-- ============================ MOTOR SPAM-FALL ===============================
+local function frames(base)
+    return math.max(1, math.floor(base / math.max(0.1, CFG.speed) + 0.5))
+end
+
+runTP = function(getPos, label)
+    if running then setStatus("Ya hay un TP en curso", "run") return false end
+    if not getPos() then setStatus("Destino no disponible", "bad") return false end
+    running, cancel = true, false
+    bestDist, lastDist, runAttempt = math.huge, math.huge, 0
+    runT0 = os.clock()
+    tele = {}
+    drawTele()
+    if stopBtn then stopBtn.Visible = true end
+    setStatus("TP -> " .. tostring(label), "run")
+
+    local success = false
+    local attempt = 0
+    local dest = nil
+
+    while alive() and attempt < CFG.attempts do
+        attempt += 1
+        runAttempt = attempt
+        if cancel then break end
+
+        local tpos = getPos()
+        if not tpos then break end
+        local c, h, hrp = getChar()
+        if not (c and h and hrp) or h.Health <= 0 then break end
+
+        local curDist = (hrp.Position - tpos).Magnitude
+        if curDist < CFG.successDist then
+            success, lastDist, bestDist = true, curDist, curDist
+            pushTele(curDist) drawTele()
+            break
+        end
+
+        for f = 1, math.max(1, CFG.fallsPerAttempt) do
+            local upPos = hrp.Position + Vector3.new(0, CFG.height, 0)
+            pcall(function() c:PivotTo(CFrame.new(upPos)) end)
+            hrp.AssemblyLinearVelocity = Vector3.new(0, -CFG.fallVel, 0)
+            if f < CFG.fallsPerAttempt then
+                for _ = 1, frames(CFG.preFrames) do RunService.Heartbeat:Wait() end
+            end
+        end
+
+        local preMul = 1
+        if CFG.escalate then
+            preMul = (attempt <= 10 and 1 or attempt <= 20 and 2 or attempt <= 30 and 4 or 6)
+        end
+        for _ = 1, frames(CFG.preFrames * preMul) do RunService.Heartbeat:Wait() end
+
+        dest = tpos + Vector3.new(0, CFG.offsetY, 0)
+        local cf = CFrame.new(dest)
+        for b = 1, math.max(1, CFG.burst) do
+            pcall(function() c:PivotTo(cf) end)
+            hrp.CFrame = cf
+            hrp.AssemblyLinearVelocity = Vector3.new(0, CFG.landVel, 0)
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            if b < CFG.burst then RunService.Heartbeat:Wait() end
+        end
+
+        local postMul = 1
+        if CFG.escalate then
+            postMul = (attempt <= 15 and 1 or attempt <= 30 and (5 / 3) or (8 / 3))
+        end
+        for _ = 1, frames(CFG.postFrames * postMul) do RunService.Heartbeat:Wait() end
+
+        lastDist = (hrp.Position - dest).Magnitude
+        if lastDist < bestDist then bestDist = lastDist end
+        pushTele(lastDist)
+        drawTele()
+        setStatus(string.format("Intento %d/%d | dist %s", attempt, CFG.attempts, fmtDist(lastDist)), "run")
+
+        if lastDist < CFG.successDist then success = true break end
+
+        if CFG.delayMs > 0 then
+            task.wait((CFG.delayMs / 1000) / math.max(0.1, CFG.speed))
+        end
+    end
+
+    local elapsed = os.clock() - runT0
+    if cancel then
+        setStatus("TP cancelado · " .. runAttempt .. " intentos", "bad")
+    elseif success then
+        setStatus(string.format("TP EXITOSO (dist %s)", fmtDist(lastDist)), "ok")
+    else
+        setStatus(string.format("TP FALLIDO (mejor %s)", fmtDist(bestDist)), "bad")
+    end
+    if metaLbl then
+        metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s  ·  %.1fs",
+            runAttempt, CFG.attempts, fmtDist(lastDist), fmtDist(bestDist), elapsed)
+    end
+    if progFill then
+        tween(progFill, 0.2, {Size = UDim2.new(success and 1 or math.clamp(runAttempt / math.max(1, CFG.attempts), 0, 1), 0, 1, 0)})
+    end
+    running = false
+    if stopBtn then stopBtn.Visible = false end
+    if orbLbl then orbLbl.Text = "TP" end
+    return success
+end
+
+-- ============================ UI BASE =======================================
+local old = LP.PlayerGui:FindFirstChild("FallTPGUI")
+if old then old:Destroy() end
+
+local gui = new("ScreenGui", {
+    Name = "FallTPGUI", ResetOnSpawn = false, DisplayOrder = 999999,
+    IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, LP:WaitForChild("PlayerGui"))
+
+orb = new("TextButton", {
+    Size = UDim2.fromOffset(46, 46), Position = UDim2.new(1, -54, 0.32, 0),
+    BackgroundColor3 = C.surface, Text = "", AutoButtonColor = false, ZIndex = 40,
+}, gui)
+corner(orb, 23)
+orbRing = stroke(orb, C.cyan, 2)
+grad(orb, C.raise, C.bg, 90)
+orbLbl = lbl(orb, "TP", 0, 0, 46, 46, 15, C.text, Enum.Font.GothamBold, 41, Enum.TextXAlignment.Center)
+local orbDot = new("Frame", {
+    Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(20, 36),
+    BackgroundColor3 = C.cyan, ZIndex = 41,
+}, orb)
+corner(orbDot, 3)
+
+root = new("Frame", {
+    Size = UDim2.fromOffset(PW, PH), Position = UDim2.fromOffset(12, 60),
+    BackgroundTransparency = 1, ZIndex = 2, Active = false,
+}, gui)
+panel = new("Frame", {
+    Size = UDim2.fromOffset(PW, PH), Position = UDim2.fromOffset(0, 0),
+    BackgroundColor3 = C.bg, BackgroundTransparency = 0.03,
+    Active = true, ZIndex = 3,
+}, root)
+corner(panel, 14)
+stroke(panel, C.line, 1.5)
+uiScale = new("UIScale", {Scale = CFG.uiScale}, panel)
+
+header = new("Frame", {
+    Size = UDim2.fromOffset(PW, 34), BackgroundColor3 = C.raise,
+    Active = true, ZIndex = 6,
+}, panel)
+corner(header, 14)
+grad(header, C.raise, C.surface, 0)
+local headerMask = new("Frame", {
+    Size = UDim2.fromOffset(PW, 14), Position = UDim2.fromOffset(0, 20),
+    BackgroundColor3 = C.raise, BorderSizePixel = 0, ZIndex = 6,
+}, header)
+grad(headerMask, C.raise, C.surface, 0)
+
+for i = 1, 7 do
+    local s = new("Frame", {
+        Size = UDim2.fromOffset(1, 8 + (i % 3) * 5),
+        Position = UDim2.fromOffset(14 + i * 15, -12),
+        BackgroundColor3 = C.cyan, BackgroundTransparency = 0.72,
+        BorderSizePixel = 0, ZIndex = 7,
+    }, header)
+    streaks[i] = {f = s, y = -12 - i * 4, sp = 26 + i * 9, x = 14 + i * 15}
+end
+
+lbl(header, "FALL TP", 12, 0, 74, 34, 14, C.text, Enum.Font.GothamBold, 8)
+local vchip = new("Frame", {
+    Size = UDim2.fromOffset(24, 15), Position = UDim2.fromOffset(86, 10),
+    BackgroundColor3 = C.violet, BackgroundTransparency = 0.25, ZIndex = 8,
+}, header)
+corner(vchip, 5)
+lbl(vchip, "v4", 0, 0, 24, 15, 9, C.text, Enum.Font.GothamBold, 9, Enum.TextXAlignment.Center)
+
+stopBtn = btn(header, "PARAR", 132, 6, 56, 22, C.red, C.text, 10, 9, function()
+    cancel = true
+    cancelSeq = true
+    setStatus("Cancelando...", "bad")
+end)
+stopBtn.Visible = false
+
+btn(header, "-", 240, 6, 26, 22, C.track, C.muted, 14, 9, function() dockNearest() end)
+btn(header, "X", 270, 6, 26, 22, C.track, C.muted, 11, 9, function()
+    panel.Visible = false
+    root.Visible = false
+    queueSave()
+end)
+
+peekBtn = new("TextButton", {
+    Size = UDim2.fromOffset(34, PH), Position = UDim2.fromOffset(PW - 34, 0),
+    BackgroundColor3 = C.raise, Text = "<", TextColor3 = C.cyan,
+    TextSize = 16, Font = Enum.Font.GothamBold, AutoButtonColor = false,
+    Visible = false, ZIndex = 25,
+}, panel)
+corner(peekBtn, 12)
+stroke(peekBtn, C.cyan, 1.5, 0.35)
+lbl(peekBtn, "T\nP", 0, PH / 2 - 20, 34, 40, 11, C.muted, Enum.Font.GothamBold, 26, Enum.TextXAlignment.Center)
+
+local card = new("Frame", {
+    Size = UDim2.fromOffset(284, 48), Position = UDim2.fromOffset(8, 40),
+    BackgroundColor3 = C.surface, ZIndex = 4,
+}, panel)
+corner(card, 10)
+stroke(card, C.line, 1, 0.5)
+stateLbl = lbl(card, "Listo", 10, 4, 190, 16, 12, C.cyan, Enum.Font.GothamBold, 5)
+timeLbl = lbl(card, "0.0s", 200, 4, 74, 16, 11, C.muted, Enum.Font.Code, 5, Enum.TextXAlignment.Right)
+metaLbl = lbl(card, "int 0/40  ·  ult --  ·  mejor --", 10, 20, 264, 13, 10, C.muted, Enum.Font.Code, 5)
+local progTrack = new("Frame", {
+    Size = UDim2.fromOffset(264, 5), Position = UDim2.fromOffset(10, 37),
+    BackgroundColor3 = C.track, ZIndex = 5,
+}, card)
+corner(progTrack, 3)
+progFill = new("Frame", {
+    Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.cyan, ZIndex = 6,
+}, progTrack)
+corner(progFill, 3)
+grad(progFill, C.cyan, C.violet, 0)
+
+teleFrame = new("Frame", {
+    Size = UDim2.fromOffset(284, 26), Position = UDim2.fromOffset(8, 92),
+    BackgroundColor3 = C.surface, BackgroundTransparency = 0.4, ZIndex = 4,
+}, panel)
+corner(teleFrame, 8)
+for i = 1, 28 do
+    teleBars[i] = new("Frame", {
+        Size = UDim2.fromOffset(8, 2), Position = UDim2.fromOffset(3 + (i - 1) * 10, 21),
+        BackgroundColor3 = C.track, BackgroundTransparency = 0.35, BorderSizePixel = 0, ZIndex = 5,
+    }, teleFrame)
+    corner(teleBars[i], 2)
+end
+
+local strip = new("Frame", {
+    Size = UDim2.fromOffset(284, 40), Position = UDim2.fromOffset(8, 122),
+    BackgroundTransparency = 1, ZIndex = 5,
+}, panel)
+
+local hold = nil
+local function stepper(parent, x, labelText, key, min, max, step, fmt)
+    local g = new("Frame", {
+        Size = UDim2.fromOffset(92, 40), Position = UDim2.fromOffset(x, 0),
+        BackgroundColor3 = C.surface, ZIndex = 6,
+    }, parent)
+    corner(g, 8)
+    lbl(g, labelText, 0, 2, 92, 10, 9, C.muted, Enum.Font.GothamBold, 7, Enum.TextXAlignment.Center)
+    local val = lbl(g, "", 24, 13, 44, 24, 12, C.cyan, Enum.Font.Code, 8, Enum.TextXAlignment.Center)
+    local function show() val.Text = string.format(fmt, CFG[key]) end
+    local function bump(dir)
+        local v = CFG[key] + dir * step
+        v = math.clamp(math.floor(v / step + 0.5) * step, min, max)
+        CFG[key] = v
+        show()
+        if sliderSync[key] then sliderSync[key]() end
+        queueSave()
+    end
+    local minus = btn(g, "-", 2, 13, 22, 24, C.track, C.text, 14, 8)
+    local plus = btn(g, "+", 68, 13, 22, 24, C.track, C.text, 14, 8)
+    local function hook(b, dir)
+        bind(b.MouseButton1Down, function()
+            bump(dir)
+            hold = {fn = function() bump(dir) end, next = os.clock() + 0.35, iv = 0.07}
+        end)
+        bind(b.MouseButton1Up, function() hold = nil end)
+        bind(b.MouseLeave, function() hold = nil end)
+    end
+    hook(minus, -1)
+    hook(plus, 1)
+    show()
+    quick[key] = show
+    return g
+end
+stepper(strip, 0, "INTENTOS", "attempts", 1, 150, 5, "%d")
+stepper(strip, 96, "VELOCIDAD", "speed", 0.25, 4, 0.25, "%.2fx")
+stepper(strip, 192, "ALTURA", "height", 10, 300, 10, "%d")
+
+local function showTab(which)
+    currentTab = which
+    tabP.Visible = which == "p"
+    tabL.Visible = which == "l"
+    tabA.Visible = which == "a"
+    recolor(btnTabP, which == "p" and C.cyan or C.track)
+    recolor(btnTabL, which == "l" and C.violet or C.track)
+    recolor(btnTabA, which == "a" and C.blue or C.track)
+    btnTabP.TextColor3 = which == "p" and C.void or C.muted
+    btnTabL.TextColor3 = which == "l" and C.text or C.muted
+    btnTabA.TextColor3 = which == "a" and C.text or C.muted
+    queueSave()
+end
+btnTabP = btn(panel, "JUGADOR", 8, 166, 92, 26, C.cyan, C.void, 11, 6, function() showTab("p") end)
+btnTabL = btn(panel, "LUGARES", 104, 166, 92, 26, C.track, C.muted, 11, 6, function() showTab("l") end)
+btnTabA = btn(panel, "AJUSTES", 200, 166, 92, 26, C.track, C.muted, 11, 6, function() showTab("a") end)
+
+-- ============================ TAB JUGADOR ===================================
+tabP = new("Frame", {
+    Size = UDim2.fromOffset(PW, 240), Position = UDim2.fromOffset(0, 196),
+    BackgroundTransparency = 1, ZIndex = 4,
+}, panel)
+
+local tchip = new("Frame", {
+    Size = UDim2.fromOffset(284, 22), Position = UDim2.fromOffset(8, 0),
+    BackgroundColor3 = C.surface, ZIndex = 5,
+}, tabP)
+corner(tchip, 7)
+targetLbl = lbl(tchip, "Objetivo: ninguno", 10, 0, 236, 22, 11, C.amber, Enum.Font.GothamBold, 6)
+btn(tchip, "x", 256, 2, 24, 18, C.track, C.muted, 10, 7, function()
+    selected = nil
+    targetLbl.Text = "Objetivo: ninguno"
+    setStatus("Objetivo limpiado", "idle")
+end)
+
+searchBox = new("TextBox", {
+    Size = UDim2.fromOffset(284, 26), Position = UDim2.fromOffset(8, 26),
+    BackgroundColor3 = C.surface, TextColor3 = C.text, Text = "",
+    PlaceholderText = "Buscar jugador...", PlaceholderColor3 = C.muted,
+    TextSize = 12, Font = Enum.Font.Gotham, ClearTextOnFocus = false, ZIndex = 5,
+}, tabP)
+corner(searchBox, 8)
+stroke(searchBox, C.line, 1, 0.6)
+pad(searchBox, 10, 10, 0, 0)
+
+playerList = new("ScrollingFrame", {
+    Size = UDim2.fromOffset(284, 112), Position = UDim2.fromOffset(8, 56),
+    BackgroundColor3 = C.surface, BorderSizePixel = 0,
+    ScrollBarThickness = 4, ScrollBarImageColor3 = C.cyan, ScrollBarImageTransparency = 0.25,
+    ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
+    AutomaticCanvasSize = Enum.AutomaticSize.None, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 5,
+}, tabP)
+corner(playerList, 8)
+stroke(playerList, C.line, 1, 0.6)
+
+primaryBtn = btn(tabP, "INICIAR TP SPAM FALL", 8, 172, 284, 32, C.green, C.void, 13, 6, function()
+    if not selected then setStatus("Elige un jugador primero", "bad") return end
+    runTP(playerGetter, selected.Name)
+end)
+grad(primaryBtn, C.green, C.cyan, 0)
+
+btn(tabP, "FALL MANUAL", 8, 208, 138, 26, C.violet, C.text, 11, 6, function()
+    local c, h, hrp = getChar()
+    if not (c and hrp) then setStatus("Sin personaje", "bad") return end
+    c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CFG.height, 0)))
+    hrp.AssemblyLinearVelocity = Vector3.new(0, -CFG.fallVel, 0)
+    setStatus("Fall manual aplicado", "ok")
+end)
+velChip = btn(tabP, "VEL LLEGADA: 0", 154, 208, 138, 26, C.track, C.text, 11, 6, function()
+    CFG.landVel = (CFG.landVel == 0) and -60 or 0
+    velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel)
+    if sliderSync.landVel then sliderSync.landVel() end
+    queueSave()
+end)
+
+-- ============================ TAB LUGARES ===================================
+tabL = new("Frame", {
+    Size = UDim2.fromOffset(PW, 240), Position = UDim2.fromOffset(0, 196),
+    BackgroundTransparency = 1, Visible = false, ZIndex = 4,
+}, panel)
+
+nameBox = new("TextBox", {
+    Size = UDim2.fromOffset(190, 26), Position = UDim2.fromOffset(8, 0),
+    BackgroundColor3 = C.surface, TextColor3 = C.text, Text = "",
+    PlaceholderText = "Nombre del lugar...", PlaceholderColor3 = C.muted,
+    TextSize = 12, Font = Enum.Font.Gotham, ClearTextOnFocus = false, ZIndex = 5,
+}, tabL)
+corner(nameBox, 8)
+stroke(nameBox, C.line, 1, 0.6)
+pad(nameBox, 10, 10, 0, 0)
+
+local refreshPlaces
+btn(tabL, "+ GUARDAR", 202, 0, 90, 26, C.green, C.void, 11, 6, function()
+    local c, h, hrp = getChar()
+    if not hrp then setStatus("Sin personaje para guardar", "bad") return end
+    local nm = nameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+    if nm == "" then nm = string.format("Lugar %d", #places + 1) end
+    local found
+    for _, e in ipairs(places) do
+        if e.name:lower() == nm:lower() then found = e break end
+    end
+    if found then
+        found.pos = hrp.Position
+        setStatus("Actualizado: " .. found.name, "ok")
+    else
+        places[#places + 1] = {name = nm, pos = hrp.Position}
+        setStatus("Guardado: " .. nm, "ok")
+    end
+    nameBox.Text = ""
+    queueSave()
+    refreshPlaces()
+end)
+
+placeInfo = lbl(tabL, "0 lugares guardados", 8, 30, 196, 18, 10, C.muted, Enum.Font.Gotham, 5)
+btn(tabL, "LIMPIAR", 212, 28, 80, 20, C.track, C.red, 10, 6, function()
+    if #places == 0 then return end
+    undoBuf = {}
+    for i, e in ipairs(places) do undoBuf[i] = {name = e.name, pos = e.pos} end
+    undoUntil = os.clock() + 8
+    places = {}
+    queueSave()
+    refreshPlaces()
+    setStatus("Lista borrada · DESHACER disponible", "bad")
+end)
+
+placeList = new("ScrollingFrame", {
+    Size = UDim2.fromOffset(284, 150), Position = UDim2.fromOffset(8, 52),
+    BackgroundColor3 = C.surface, BorderSizePixel = 0,
+    ScrollBarThickness = 4, ScrollBarImageColor3 = C.violet, ScrollBarImageTransparency = 0.25,
+    ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
+    AutomaticCanvasSize = Enum.AutomaticSize.None, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 5,
+}, tabL)
+corner(placeList, 8)
+stroke(placeList, C.line, 1, 0.6)
+
+sortBtn = btn(tabL, "ORDEN: NOMBRE", 8, 206, 138, 26, C.track, C.text, 10, 6, function()
+    placeSort = (placeSort == "name") and "dist" or "name"
+    sortBtn.Text = "ORDEN: " .. (placeSort == "name" and "NOMBRE" or "DISTANCIA")
+    refreshPlaces()
+end)
+nearBtn = btn(tabL, "IR AL MAS CERCANO", 154, 206, 138, 26, C.blue, C.text, 10, 6, function()
+    if undoBuf and os.clock() < undoUntil then
+        places = undoBuf
+        undoBuf, undoUntil = nil, 0
+        recolor(nearBtn, C.blue)
+        nearBtn.Text = "IR AL MAS CERCANO"
+        queueSave()
+        refreshPlaces()
+        setStatus("Lista restaurada", "ok")
+        return
+    end
+    local c, h, hrp = getChar()
+    if not hrp or #places == 0 then setStatus("No hay lugares guardados", "bad") return end
+    local best, bestD = nil, math.huge
+    for _, e in ipairs(places) do
+        local d = (hrp.Position - e.pos).Magnitude
+        if d < bestD then best, bestD = e, d end
+    end
+    if best then
+        local pos = best.pos
+        runTP(function() return pos end, best.name)
+    end
+end)
+
+-- ============================ TAB AJUSTES ===================================
+tabA = new("Frame", {
+    Size = UDim2.fromOffset(PW, 240), Position = UDim2.fromOffset(0, 196),
+    BackgroundTransparency = 1, Visible = false, ZIndex = 4,
+}, panel)
+
+cfgScroll = new("ScrollingFrame", {
+    Size = UDim2.fromOffset(284, 236), Position = UDim2.fromOffset(8, 0),
+    BackgroundColor3 = C.surface, BackgroundTransparency = 0.35, BorderSizePixel = 0,
+    ScrollBarThickness = 5, ScrollBarImageColor3 = C.blue, ScrollBarImageTransparency = 0.15,
+    ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
+    AutomaticCanvasSize = Enum.AutomaticSize.None, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 5,
+}, tabA)
+corner(cfgScroll, 10)
+stroke(cfgScroll, C.line, 1, 0.55)
+
+local function syncAll()
+    for _, fn in pairs(sliderSync) do pcall(fn) end
+    for _, fn in pairs(quick) do pcall(fn) end
+    if velChip then velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel) end
+    drawTele()
+end
+
+local cy = 6
+local presetRow = new("Frame", {
+    Size = UDim2.fromOffset(272, 26), Position = UDim2.fromOffset(6, cy),
+    BackgroundTransparency = 1, ZIndex = 6,
+}, cfgScroll)
+local presetNames = {"ORIGINAL", "RAPIDO", "TURBO", "PRECISO"}
+local presetCols = {C.cyan, C.green, C.amber, C.violet}
+for i, nm in ipairs(presetNames) do
+    btn(presetRow, nm, (i - 1) * 69, 0, 66, 26, C.track, presetCols[i], 9, 7, function()
+        for k, v in pairs(PRESETS[nm]) do CFG[k] = v end
+        syncAll()
+        queueSave()
+        setStatus("Preset " .. nm .. " aplicado", "ok")
+    end)
+end
+cy = cy + 32
+
+local function slider(labelText, key, min, max, step, fmt, onChange)
+    local row = new("Frame", {
+        Size = UDim2.fromOffset(272, 42), Position = UDim2.fromOffset(6, cy),
+        BackgroundColor3 = C.surface, ZIndex = 6,
+    }, cfgScroll)
+    corner(row, 8)
+    lbl(row, labelText, 10, 3, 170, 15, 11, C.text, Enum.Font.GothamBold, 7)
+    local val = lbl(row, "", 176, 3, 86, 15, 11, C.cyan, Enum.Font.Code, 7, Enum.TextXAlignment.Right)
+
+    local track = new("Frame", {
+        Size = UDim2.fromOffset(252, 6), Position = UDim2.fromOffset(10, 27),
+        BackgroundColor3 = C.track, ZIndex = 7,
+    }, row)
+    corner(track, 3)
+    local fill = new("Frame", {
+        Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.cyan, ZIndex = 8,
+    }, track)
+    corner(fill, 3)
+    grad(fill, C.cyan, C.violet, 0)
+    local knob = new("Frame", {
+        Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = C.text, ZIndex = 9,
+    }, track)
+    corner(knob, 8)
+    stroke(knob, C.violet, 1.5)
+
+    local hit = new("TextButton", {
+        Size = UDim2.fromOffset(272, 26), Position = UDim2.fromOffset(0, 16),
+        BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Active = true, ZIndex = 10,
+    }, row)
+
+    local function show()
+        local v = CFG[key]
+        val.Text = string.format(fmt, v)
+        local f = math.clamp((v - min) / (max - min), 0, 1)
+        fill.Size = UDim2.new(f, 0, 1, 0)
+        knob.Position = UDim2.new(f, 0, 0.5, 0)
+    end
+    local function setFromX(px)
+        local ax = track.AbsolutePosition.X
+        local aw = math.max(1, track.AbsoluteSize.X)
+        local f = math.clamp((px - ax) / aw, 0, 1)
+        local v = min + f * (max - min)
+        v = math.clamp(math.floor(v / step + 0.5) * step, min, max)
+        v = math.floor(v * 1000 + 0.5) / 1000
+        if CFG[key] ~= v then
+            CFG[key] = v
+            show()
+            if quick[key] then quick[key]() end
+            if onChange then onChange(v) end
+            if key == "successDist" or key == "telemetry" then drawTele() end
+            if key == "landVel" and velChip then
+                velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel)
+            end
+            queueSave()
+        end
+    end
+    bind(hit.InputBegan, function(inp)
+        if not isInputActive(inp) then return end
+        if claim(inp, {
+            kind = "slider",
+            onMove = function(p, input) setFromX(input.Position.X) end,
+            onEnd = function() end,
+        }) then
+            setFromX(inp.Position.X)
+            knob.BackgroundColor3 = C.cyan
+        end
+    end)
+    bind(UIS.InputEnded, function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            knob.BackgroundColor3 = C.text
+        end
+    end)
+
+    sliderSync[key] = show
+    show()
+    cy = cy + 46
+    return row
+end
+
+slider("Intentos totales", "attempts", 1, 150, 1, "%d")
+slider("Altura del fall", "height", 10, 300, 5, "%.0f")
+slider("Velocidad de caida", "fallVel", 0, 200, 5, "%.0f")
+slider("Rapidez del TP", "speed", 0.25, 4, 0.05, "%.2fx")
+slider("Frames antes del TP", "preFrames", 1, 12, 1, "%d")
+slider("Frames despues del TP", "postFrames", 1, 20, 1, "%d")
+slider("Espera extra entre intentos", "delayMs", 0, 400, 10, "%.0f ms")
+slider("Offset Y del destino", "offsetY", 0, 20, 1, "%.0f")
+slider("Distancia de exito", "successDist", 5, 120, 1, "%.0f")
+slider("Velocidad al llegar", "landVel", -200, 0, 5, "%.0f")
+slider("Rafaga de TP por intento", "burst", 1, 6, 1, "%d")
+slider("Falls por intento", "fallsPerAttempt", 1, 4, 1, "%d")
+slider("Escala de la interfaz", "uiScale", 0.6, 1.4, 0.05, "%.2fx", function(v)
+    applyScale(v)
+    local x, y = clampPanel(root.AbsolutePosition.X, root.AbsolutePosition.Y)
+    setPanelPos(x, y)
+    updatePeek()
+end)
+
+local function toggle(labelText, key, onChange)
+    local row = new("Frame", {
+        Size = UDim2.fromOffset(272, 32), Position = UDim2.fromOffset(6, cy),
+        BackgroundColor3 = C.surface, ZIndex = 6,
+    }, cfgScroll)
+    corner(row, 8)
+    lbl(row, labelText, 10, 0, 196, 32, 11, C.text, Enum.Font.GothamBold, 7)
+    local pill = new("TextButton", {
+        Size = UDim2.fromOffset(46, 22), Position = UDim2.fromOffset(214, 5),
+        BackgroundColor3 = C.track, Text = "", AutoButtonColor = false, ZIndex = 7,
+    }, row)
+    corner(pill, 11)
+    local dot = new("Frame", {
+        Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(3, 3),
+        BackgroundColor3 = C.muted, ZIndex = 8,
+    }, pill)
+    corner(dot, 8)
+    local function show()
+        local on = CFG[key]
+        recolor(pill, on and C.green or C.track)
+        tween(dot, 0.14, {Position = UDim2.fromOffset(on and 27 or 3, 3)})
+        dot.BackgroundColor3 = on and C.void or C.muted
+    end
+    bind(pill.MouseButton1Click, function()
+        CFG[key] = not CFG[key]
+        show()
+        if onChange then onChange(CFG[key]) end
+        queueSave()
+    end)
+    sliderSync[key] = show
+    show()
+    cy = cy + 36
+end
+
+toggle("Escalado progresivo de ventanas", "escalate")
+toggle("Mostrar telemetria de distancia", "telemetry", function() drawTele() end)
+toggle("Iman a los bordes (dock)", "snap", function() updatePeek() end)
+
+local actRow = new("Frame", {
+    Size = UDim2.fromOffset(272, 30), Position = UDim2.fromOffset(6, cy),
+    BackgroundTransparency = 1, ZIndex = 6,
+}, cfgScroll)
+btn(actRow, "RESET", 0, 0, 132, 30, C.track, C.amber, 11, 7, function()
+    for k, v in pairs(DEFAULTS) do CFG[k] = v end
+    applyScale(CFG.uiScale)
+    syncAll()
+    queueSave()
+    setStatus("Ajustes restaurados", "ok")
+end)
+btn(actRow, "ALEATORIO", 140, 0, 132, 30, C.track, C.violet, 11, 7, function()
+    local rng = Random.new()
+    CFG.attempts = rng:NextInteger(15, 100)
+    CFG.height = rng:NextInteger(20, 200)
+    CFG.fallVel = rng:NextInteger(30, 160)
+    CFG.speed = math.floor(rng:NextNumber(0.5, 3.5) * 20 + 0.5) / 20
+    CFG.preFrames = rng:NextInteger(1, 6)
+    CFG.postFrames = rng:NextInteger(1, 12)
+    CFG.delayMs = rng:NextInteger(0, 12) * 10
+    CFG.offsetY = rng:NextInteger(0, 10)
+    CFG.successDist = rng:NextInteger(12, 60)
+    CFG.landVel = -rng:NextInteger(0, 12) * 10
+    CFG.burst = rng:NextInteger(1, 4)
+    CFG.fallsPerAttempt = rng:NextInteger(1, 3)
+    CFG.escalate = rng:NextNumber() > 0.5
+    syncAll()
+    queueSave()
+    setStatus("Config aleatoria lista", "ok")
+end)
+cy = cy + 36
+
+local actRow2 = new("Frame", {
+    Size = UDim2.fromOffset(272, 30), Position = UDim2.fromOffset(6, cy),
+    BackgroundTransparency = 1, ZIndex = 6,
+}, cfgScroll)
+btn(actRow2, "COPIAR CFG", 0, 0, 132, 30, C.blue, C.text, 11, 7, function()
+    local txt = HttpService:JSONEncode(CFG)
+    local ok = false
+    if setclipboard then ok = pcall(function() setclipboard(txt) end) end
+    setStatus(ok and "Config copiada al portapapeles" or "Portapapeles no disponible", ok and "ok" or "bad")
+end)
+btn(actRow2, "GUARDAR CFG", 140, 0, 132, 30, C.green, C.void, 11, 7, function()
+    doSave()
+    setStatus("Config guardada en archivo", "ok")
+end)
+cy = cy + 36
+
+btn(cfgScroll, "RESTAURAR POSICION DE LA INTERFAZ", 6, cy, 272, 30, C.track, C.cyan, 10, 7, function()
+    docked = nil
+    peekBtn.Visible = false
+    root.Visible = true
+    panel.Visible = true
+    applyScale(CFG.uiScale)
+    local vp = viewport()
+    setPanelPos(math.clamp(12, 0, math.max(0, vp.X - 60)), 60)
+    orb.Position = UDim2.new(1, -54, 0.32, 0)
+    clampOrb()
+    queueSave()
+    setStatus("Interfaz restaurada", "ok")
+end)
+cy = cy + 38
+
+cfgScroll.CanvasSize = UDim2.fromOffset(0, cy + 6)
+
+-- ============================ LISTAS ========================================
+local function refreshPlayers()
+    for _, ch in ipairs(playerList:GetChildren()) do
+        if ch:IsA("TextButton") then ch:Destroy() end
+    end
+    local f = searchBox.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local pls = {}
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= LP then pls[#pls + 1] = pl end
+    end
+    table.sort(pls, function(a, b) return a.Name:lower() < b.Name:lower() end)
+    local y = 4
+    local count = 0
+    for _, pl in ipairs(pls) do
+        if f == "" or pl.Name:lower():find(f, 1, true) or pl.DisplayName:lower():find(f, 1, true) then
+            local isSel = selected == pl
+            local b = new("TextButton", {
+                Size = UDim2.fromOffset(268, 26), Position = UDim2.fromOffset(6, y),
+                BackgroundColor3 = isSel and C.green or C.raise,
+                Text = pl.DisplayName .. "  @" .. pl.Name,
+                TextColor3 = isSel and C.void or C.text,
+                TextSize = 11, Font = isSel and Enum.Font.GothamBold or Enum.Font.Gotham,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                AutoButtonColor = false, ZIndex = 6,
+            }, playerList)
+            corner(b, 6)
+            pad(b, 8, 8, 0, 0)
+            bind(b.MouseButton1Click, function()
+                selected = pl
+                targetLbl.Text = "Objetivo: " .. pl.Name
+                setStatus("Objetivo fijado: " .. pl.Name, "idle")
+                refreshPlayers()
+            end)
+            y = y + 30
+            count = count + 1
+        end
+    end
+    if count == 0 then
+        local hint = lbl(playerList, "Sin jugadores que coincidan", 12, 12, 250, 20, 11, C.muted, Enum.Font.Gotham, 6)
+        hint.Name = "Hint"
+    end
+    playerList.CanvasSize = UDim2.fromOffset(0, math.max(y + 4, 10))
+end
+
+refreshPlaces = function()
+    for _, ch in ipairs(placeList:GetChildren()) do
+        if ch:IsA("Frame") or ch:IsA("TextLabel") then ch:Destroy() end
+    end
+    placeRows = {}
+    local order = {}
+    for i, e in ipairs(places) do order[#order + 1] = e end
+    local _, _, hrp = getChar()
+    if placeSort == "dist" and hrp then
+        table.sort(order, function(a, b)
+            return (hrp.Position - a.pos).Magnitude < (hrp.Position - b.pos).Magnitude
+        end)
+    else
+        table.sort(order, function(a, b) return a.name:lower() < b.name:lower() end)
+    end
+
+    if #order == 0 then
+        local hint = lbl(placeList, "Ve a un sitio y toca + GUARDAR.\nLuego usa IR para volver con el mismo metodo.", 12, 14, 250, 44, 11, C.muted, Enum.Font.Gotham, 6)
+        hint.TextWrapped = true
+        hint.TextTruncate = Enum.TextTruncate.None
+        hint.TextYAlignment = Enum.TextYAlignment.Top
+    end
+
+    local y = 4
+    for _, entry in ipairs(order) do
+        local row = new("Frame", {
+            Size = UDim2.fromOffset(268, 46), Position = UDim2.fromOffset(6, y),
+            BackgroundColor3 = C.raise, ZIndex = 6,
+        }, placeList)
+        corner(row, 8)
+        local nm = lbl(row, entry.name, 8, 4, 160, 16, 12, C.text, Enum.Font.GothamBold, 7)
+        local info = lbl(row, "", 8, 22, 160, 14, 10, C.muted, Enum.Font.Code, 7)
+        local d = hrp and (hrp.Position - entry.pos).Magnitude or 0
+        info.Text = string.format("%.0f,%.0f,%.0f | %.0f", entry.pos.X, entry.pos.Y, entry.pos.Z, d)
+        placeRows[#placeRows + 1] = {info = info, entry = entry}
+
+        local go = btn(row, "IR", 176, 7, 52, 32, C.cyan, C.void, 12, 8, function()
+            local pos = entry.pos
+            runTP(function() return pos end, entry.name)
+        end)
+        grad(go, C.cyan, C.blue, 0)
+        btn(row, "X", 234, 7, 26, 32, C.track, C.red, 12, 8, function()
+            undoBuf = {{name = entry.name, pos = entry.pos}}
+            undoUntil = os.clock() + 8
+            for i, e in ipairs(places) do
+                if e == entry then table.remove(places, i) break end
+            end
+            queueSave()
+            refreshPlaces()
+            setStatus("Eliminado: " .. entry.name .. " · DESHACER", "bad")
+        end)
+        y = y + 50
+    end
+    placeList.CanvasSize = UDim2.fromOffset(0, math.max(y + 4, 10))
+    placeInfo.Text = string.format("%d lugares · orden %s", #places, placeSort == "name" and "nombre" or "distancia")
+end
+
+-- ============================================================================
+-- ============================== CAOS KIT ====================================
+-- ============================================================================
 local logLines, logBox = {}, nil
 local function log(s)
     logLines[#logLines + 1] = tostring(s)
-    if #logLines > 300 then table.remove(logLines, 1) end
+    if #logLines > 200 then table.remove(logLines, 1) end
     if logBox then logBox.Text = table.concat(logLines, "\n") end
     print("[CAOS] " .. tostring(s))
 end
 
--- ============================ BASE ==========================================
-local function getChar()
-    local c = LP.Character
-    return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+local Interact = RS:WaitForChild("Events"):WaitForChild("Interact")
+local function interact(seat, key)
+    return pcall(function() Interact:FireServer(seat, key) end)
+end
+local function seated(h, seat)
+    return h ~= nil and h.Sit == true and (seat == nil or h.SeatPart == seat)
 end
 local function findSeat(car)
     return car:FindFirstChild("DriveSeat") or car:FindFirstChildWhichIsA("VehicleSeat")
@@ -106,16 +1335,6 @@ local function health(car)
     local h = st and st:FindFirstChild("Health")
     return (h and (h:IsA("IntValue") or h:IsA("NumberValue"))) and h.Value or nil
 end
-
-local Interact = RS:WaitForChild("Events"):WaitForChild("Interact")
-local function interact(seat, key)
-    return pcall(function() Interact:FireServer(seat, key) end)
-end
-local function seated(h, seat)
-    return h ~= nil and h.Sit == true and (seat == nil or h.SeatPart == seat)
-end
-
--- ============================ MOVIMIENTO ====================================
 local function rawTP(pos)
     local c, h, hrp = getChar()
     if not (c and hrp) then return false end
@@ -126,149 +1345,378 @@ local function rawTP(pos)
     hrp.AssemblyAngularVelocity = Vector3.zero
     return true
 end
-local function fallTP(dest)
-    for i = 1, CFG.fallAttempts do
-        local c, h, hrp = getChar()
-        if not (c and h and hrp) or h.Health <= 0 then return false end
-        if (hrp.Position - dest).Magnitude < CFG.successDist then return true end
-        pcall(function() c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CFG.height, 0))) end)
-        hrp.AssemblyLinearVelocity = Vector3.new(0, -CFG.fallVel, 0)
-        local pre = i <= 10 and 1 or (i <= 20 and 2 or (i <= 30 and 4 or 6))
-        for _ = 1, pre do RunService.Heartbeat:Wait() end
-        local cf = CFrame.new(dest + Vector3.new(0, 4, 0))
-        pcall(function() c:PivotTo(cf) end)
-        hrp.CFrame = cf
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
-        local post = i <= 15 and 3 or (i <= 30 and 5 or 8)
-        for _ = 1, post do RunService.Heartbeat:Wait() end
-        if (hrp.Position - dest).Magnitude < CFG.successDist then return true end
-    end
-    return false
-end
-local function fallVerified(dest, tag)
-    for r = 1, 3 do
-        if fallTP(dest) then log("fallTP " .. tag .. " OK") return true end
-        log("fallTP " .. tag .. " reintento " .. r)
-        task.wait(CFG.bombWait)
-    end
-    return false
+local function victimPos() return playerGetter() end
+local function carOfSeat()
+    local _, h = getChar()
+    local s = h and h.SeatPart
+    if not s then return nil end
+    return s:FindFirstAncestorOfClass("Model")
 end
 
--- ============================ ACCIONES ======================================
-local busy, cancelSeq = false, false
-
-local function stealTrick(car)
-    local c, h = getChar()
-    local seat = findSeat(car)
-    if not (h and seat) then return false end
-    rawTP(seat.Position + Vector3.new(0, 2, 0))
-    interact(seat, "E")
-    for _ = 1, 8 do
-        RunService.Heartbeat:Wait()
+-- ============================ SENTARSE ======================================
+-- Seat:Sit(humanoid) es client-side: coloca al personaje aunque el carro este
+-- bloqueado por el dueno. Se verifica que quede sentado EN ESA silla y se
+-- reintenta; el prompt "E" solo se usa como refuerzo si Sit no prende.
+local function forceSit(seat)
+    if not seat or not seat.Parent then return false end
+    local c, h, hrp = getChar()
+    if not (h and hrp) then return false end
+    for intento = 1, K.sitTries do
         local _, hh = getChar()
         if seated(hh, seat) then return true end
-        interact(seat, "E")
+        pcall(function() seat:Sit(hh) end)
+        for _ = 1, 3 do
+            RunService.Heartbeat:Wait()
+            local _, h2 = getChar()
+            if seated(h2, seat) then return true end
+        end
+        if intento >= 2 then interact(seat, "E") end
     end
-    local _, h2 = getChar()
-    return seated(h2, seat)
+    local _, h3 = getChar()
+    return seated(h3, seat)
 end
-local function bringCar(car)
-    if not car then log("TRAER: sin carro") return false end
-    local ok = stealTrick(car)
-    local got, t0 = false, os.clock()
-    while os.clock() - t0 < 3 do
-        task.wait(0.15)
-        local _, _, hrp = getChar()
-        local r = hrp and carRoot(car)
-        if r and (r.Position - hrp.Position).Magnitude < 25 then got = true break end
-    end
-    log("TRAER montado=" .. tostring(ok) .. " carroCerca=" .. tostring(got))
-    return got
-end
-local function crashToFire(car)
-    if not car then return false end
-    local _, h = getChar()
-    if not seated(h, findSeat(car)) and not stealTrick(car) then
-        log("DANO: no soy conductor")
+-- TP + sentarse, con re-TP por intento. Solo dentro del radio de accion.
+local function mountSeat(seat, label)
+    if not seat or not seat.Parent then log(label .. ": silla invalida") return false end
+    local c, h, hrp = getChar()
+    if not hrp then return false end
+    local d = (seat.Position - hrp.Position).Magnitude
+    if d > K.proxActionDist then
+        log(string.format("%s: estas a %.0f (max %.0f)", label, d, K.proxActionDist))
         return false
     end
-    local maxHP = math.max(CFG.carMaxHP, health(car) or 0)
-    local target = maxHP * CFG.firePercent / 100
-    log(string.format("DANO hasta <= %.0f (15%% de %.0f)", target, maxHP))
-    for cyc = 1, CFG.crashMaxCycles do
-        if cancelSeq then log("DANO: cancelado") return false end
-        local hp = health(car)
-        if hp and hp <= target then log("DANO: FUEGO hp=" .. hp) return true end
+    for i = 1, 3 do
+        rawTP(seat.Position + Vector3.new(0, 2, 0))
+        if forceSit(seat) then
+            log(stringify and label or (label .. " OK"))
+            return true
+        end
+        log(label .. " reintento " .. i)
+        task.wait(0.12)
+    end
+    log(label .. " FALLO")
+    return false
+end
+-- Agarre del carro: TP crudo + Sit en el mismo frame, el revert lo trae.
+local function grabSeat(car)
+    local seat = findSeat(car)
+    if not seat then return false end
+    rawTP(seat.Position + Vector3.new(0, 2, 0))
+    return forceSit(seat)
+end
+local function bringToAnchor(car, anchor)
+    if not grabSeat(car) then log("no se pudo montar") return false end
+    local t0 = os.clock()
+    while os.clock() - t0 < 4 do
+        task.wait(0.1)
+        local _, _, hrp = getChar()
         local r = carRoot(car)
-        if not r then break end
-        local dir = r.CFrame.LookVector
-        r.AssemblyLinearVelocity = dir * CFG.crashSpeed
-        task.wait(CFG.crashTime)
-        r.AssemblyLinearVelocity = Vector3.zero
-        task.wait(0.25)
-        r.AssemblyLinearVelocity = -dir * CFG.crashSpeed
-        task.wait(CFG.crashTime)
-        r.AssemblyLinearVelocity = Vector3.zero
-        task.wait(0.25)
-        if cyc % 4 == 0 then log("DANO ciclo " .. cyc .. " hp=" .. tostring(health(car))) end
+        if hrp and r and (r.Position - hrp.Position).Magnitude < 30 then
+            log(string.format("anclaje dist=%.0f", (hrp.Position - anchor).Magnitude))
+            return true
+        end
+    end
+    local _, _, hrp = getChar()
+    local r = carRoot(car)
+    return hrp ~= nil and r ~= nil and (r.Position - hrp.Position).Magnitude < 30
+end
+local function unsit()
+    local _, h = getChar()
+    if h then
+        pcall(function() h.Sit = false end)
+        pcall(function() h:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    end
+    for _ = 1, 25 do
+        RunService.Heartbeat:Wait()
+        local _, hh = getChar()
+        if not (hh and hh.Sit) then return true end
+        pcall(function() hh.Sit = false end)
     end
     return false
 end
-local selectedVictim = nil
-local function victimPos()
-    if selectedVictim and selectedVictim.Character then
-        local c = selectedVictim.Character
-        local r = c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("UpperTorso")
-            or c:FindFirstChild("Torso") or c:FindFirstChild("Head") or c.PrimaryPart
-        if r then return r.Position end
-    end
-    return nil
-end
-local function bomba(car)
-    if busy then log("BOMBA: ya hay una secuencia") return end
-    if not car then log("BOMBA: sin carro") return end
-    local vp = victimPos()
-    if not vp then log("BOMBA: elige victima") return end
-    busy, cancelSeq = true, false
+
+-- ============================ DANO ADAPTATIVO ===============================
+-- Arranca en 60. Si un ciclo no quita vida, sube 15. Si el golpe dejaria el
+-- carro por debajo del 15%, baja a la mitad para no pasarse de largo.
+local function crashToFire(car, anchor)
     local _, h = getChar()
-    if h and h.Sit then pcall(function() h.Sit = false end) task.wait(0.35) end
-    log("BOMBA 1/5 zona segura")
-    if not fallVerified(SAFE_POS, "zona") then busy = false return end
-    task.wait(CFG.bombWait)
-    log("BOMBA 2/5 agarrar carro")
-    bringCar(car)
-    task.wait(CFG.bombWait)
-    log("BOMBA 3/5 dano")
-    crashToFire(car)
-    task.wait(0.4)
-    log("BOMBA 4/5 a la victima")
-    local _, h2 = getChar()
-    if h2 then
-        pcall(function() h2.Sit = false end)
-        pcall(function() h2:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    if not seated(h, findSeat(car)) then
+        if not grabSeat(car) then log("DANO: no soy conductor") return false end
+    end
+    local maxHP = math.max(K.carMaxHP, health(car) or 0)
+    local target = maxHP * K.firePercent / 100
+    local speed = K.crashSpeedMin
+    log(string.format("DANO hasta <= %.0f (15%% de %.0f) · v inicial %.0f", target, maxHP, speed))
+    for cyc = 1, K.crashMaxCycles do
+        if cancelSeq then log("DANO: cancelado") return false end
+        local hpBefore = health(car)
+        if hpBefore and hpBefore <= target then log("DANO: FUEGO hp=" .. hpBefore) return true end
+        local r = carRoot(car)
+        if not r or not car.Parent then break end
+        local _, hh = getChar()
+        if not seated(hh, findSeat(car)) then grabSeat(car) end
+        if (r.Position - anchor).Magnitude > K.driftLimit then
+            log("DANO: deriva " .. string.format("%.0f", (r.Position - anchor).Magnitude) .. " -> reanclar")
+            if not bringToAnchor(car, anchor) then break end
+            r = carRoot(car)
+            if not r then break end
+        end
+        local dir = r.CFrame.LookVector
+        dir = Vector3.new(dir.X, 0, dir.Z)
+        if dir.Magnitude < 0.1 then dir = Vector3.new(0, 0, 1) else dir = dir.Unit end
+        for _, sign in ipairs({1, -1}) do
+            local v = dir * (speed * sign)
+            for _ = 1, 3 do
+                r.AssemblyLinearVelocity = v
+                RunService.Heartbeat:Wait()
+            end
+            task.wait(K.crashTime)
+            r.AssemblyLinearVelocity = Vector3.zero
+            task.wait(K.crashPause)
+            local hpNow = health(car)
+            if hpNow and hpNow <= target then log("DANO: FUEGO hp=" .. hpNow) return true end
+            if cancelSeq then return false end
+        end
+        local hpAfter = health(car)
+        local drop = (hpBefore or 0) - (hpAfter or 0)
+        if drop <= 0 then
+            local old = speed
+            speed = math.min(speed + K.crashStep, K.crashSpeedMax)
+            if speed ~= old then log(string.format("DANO: sin perdida de vida -> v %.0f", speed)) end
+        elseif hpAfter and (hpAfter - target) < drop then
+            local old = speed
+            speed = math.max(speed * 0.5, K.crashSpeedMin)
+            if speed ~= old then
+                log(string.format("DANO: cerca del 15%% (hp %d, golpe %d) -> v %.0f", hpAfter, drop, speed))
+            end
+        end
+        if cyc % 4 == 0 then
+            log(string.format("DANO ciclo %d hp=%s v=%.0f", cyc, tostring(health(car)), speed))
+        end
+    end
+    return false
+end
+
+-- ============================ TP VERIFICADO =================================
+local function mustFallTP(dest, tag, tries)
+    for i = 1, tries or 3 do
+        if runTP(function() return dest end, tag) then
+            local _, _, hrp = getChar()
+            if hrp and (hrp.Position - dest).Magnitude <= CFG.successDist * 1.5 then
+                log("fallTP " .. tag .. " verificado")
+                return true
+            end
+        end
+        log("fallTP " .. tag .. " reintento " .. i)
+        task.wait(K.bombWait)
+    end
+    return false
+end
+local function mustFallTPTo(getPos, tag, tries)
+    for i = 1, tries or 3 do
+        local p = getPos()
+        if not p then log("fallTP " .. tag .. ": sin destino") return false end
+        if runTP(getPos, tag) then
+            local _, _, hrp = getChar()
+            local p2 = getPos() or p
+            if hrp and (hrp.Position - p2).Magnitude <= CFG.successDist * 1.5 then
+                log("fallTP " .. tag .. " verificado")
+                return true
+            end
+        end
+        log("fallTP " .. tag .. " reintento " .. i)
+        task.wait(K.bombWait)
+    end
+    return false
+end
+
+-- ============================ BOMBA =========================================
+local pickMode = "near"
+local manualCar = nil
+local refreshCars
+
+local function pickTargetFromScan()
+    local list = scanCars and scanCars(K.scanRange)
+    if not list or #list == 0 then return nil end
+    log(string.format("carros detectados: %d", #list))
+    return list[1]
+end
+
+local function scanCars(range)
+    local out = {}
+    local _, _, hrp = getChar()
+    if not hrp then return out end
+    for _, c in ipairs(listCars()) do
+        local s = findSeat(c)
+        local r = carRoot(c)
+        if s and r and c.Parent then
+            local d = (r.Position - hrp.Position).Magnitude
+            if d <= range then
+                out[#out + 1] = {car = c, seat = s, pos = s.Position, dist = d, empty = not isOccupied(c)}
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.empty ~= b.empty then return a.empty end
+        return a.dist < b.dist
+    end)
+    return out
+end
+
+local function bomba()
+    if busy then log("BOMBA: ya hay una secuencia") return end
+    if not selected or not selected.Parent then log("BOMBA: elige victima") return end
+    local vp0 = victimPos()
+    if not vp0 then log("BOMBA: victima sin posicion") return end
+
+    -- modo SENTADO: tomar el carro en el que estas antes de bajarte
+    local forced = nil
+    if pickMode == "sitting" then
+        forced = carOfSeat()
+        if not forced then log("BOMBA: no estas en un carro") return end
+        log("modo SENTADO -> " .. forced.Name)
+    elseif pickMode == "manual" then
+        if manualCar and manualCar.Parent and findSeat(manualCar) then
+            forced = manualCar
+            log("modo ELEGIR -> " .. forced.Name)
+        else
+            log("modo ELEGIR sin carro valido -> cercano")
+        end
+    end
+
+    busy, cancelSeq = true, false
+    log("=== BOMBA: " .. selected.Name .. " ===")
+
+    -- 1) bajarse y zona segura verificada
+    if not unsit() then log("BOMBA: no logre bajarme") busy = false return end
+    log("1/8 fall TP zona segura")
+    if not mustFallTP(SAFE_POS, "zona segura") then
+        log("BOMBA: no logre el TP a zona segura")
+        busy = false return
+    end
+    task.wait(K.bombWait)
+
+    -- 2) objetivo
+    local tgt
+    if forced then
+        local r = carRoot(forced)
+        local _, _, hrp = getChar()
+        tgt = {car = forced, seat = findSeat(forced), pos = tgtPos or (r and r.Position),
+            dist = (r and hrp) and (r.Position - hrp.Position).Magnitude or 0, empty = not isOccupied(forced)}
+        if not tgt.pos then tgt.pos = r and r.Position end
+        if not tgt.seat then log("BOMBA: carro sin asiento") busy = false return end
+        log(string.format("2/8 objetivo fijado %s · %.0fm", forced.Name, tgt.dist))
+    else
+        local list = scanCars(K.scanRange)
+        log(string.format("2/8 carros detectados: %d", #list))
+        if #list == 0 then log("BOMBA: no hay carros") busy = false return end
+        tgt = list[1]
+        log(string.format("objetivo %s · %.0fm · vacio=%s", tgt.car.Name, tgt.dist, tostring(tgt.empty)))
+        log(string.format("coords anotadas %.0f,%.0f,%.0f", tgt.pos.X, tgt.pos.Y, tgt.pos.Z))
+    end
+
+    -- 3) re-verificar anclaje
+    local _, _, hrpNow = getChar()
+    if not hrpNow or (hrpNow.Position - SAFE_POS).Magnitude > CFG.successDist * 2 then
+        log("3/8 anclaje perdido -> repito fall TP")
+        if not mustFallTP(SAFE_POS, "zona segura") then
+            log("BOMBA: anclaje imposible")
+            busy = false return
+        end
+        task.wait(K.bombWait)
+    else
+        log("3/8 anclaje OK")
+    end
+
+    -- 4) TP crudo al carro + manejar
+    log("4/8 TP crudo al carro + Sit")
+    if not bringToAnchor(tgt.car, SAFE_POS) then
+        log("BOMBA: no agarre el carro")
+        busy = false return
+    end
+    task.wait(0.8)
+
+    -- 5) dano adaptativo
+    log("5/8 choque")
+    if not crashToFire(tgt.car, SAFE_POS) then
+        log("BOMBA: no llego al 15%")
+        busy = false return
+    end
+
+    -- 6) bajarse verificado
+    log("6/8 bajando")
+    if not unsit() and not unsit() then
+        log("BOMBA: sigo dentro, aborto")
+        busy = false return
     end
     task.wait(0.4)
-    if not fallVerified(victimPos() or vp, "victima") then busy = false return end
-    task.wait(CFG.bombWait)
-    log("BOMBA 5/5 llevar carro en llamas")
-    bringCar(car)
-    log("BOMBA ENTREGADA")
+
+    -- 7) fall TP a la victima
+    log("7/8 fall TP victima")
+    local vp = victimPos() or vp0
+    if not mustFallTPTo(function() return victimPos() or vp end, "victima") then
+        log("BOMBA: no llegue a la victima")
+        busy = false return
+    end
+    task.wait(K.bombWait)
+
+    -- 8) TP crudo al carro en llamas + manejar
+    log("8/8 TP crudo al carro + Sit")
+    if not bringToAnchor(tgt.car, victimPos() or vp) then
+        log("BOMBA: el carro no llego")
+        busy = false return
+    end
+
+    task.wait(0.5)
+    local _, hf, hrf = getChar()
+    local rf = carRoot(tgt.car)
+    local dFin = (hf and rf) and (hf.Position - rf.Position).Magnitude or math.huge
+    local okSit = seated(hf, findSeat(tgt.car))
+    log(string.format("fin sentado=%s dist=%.0f", tostring(okSit), dFin))
+    if okSit and dFin < 40 then
+        log("BOMBA ENTREGADA")
+        setStatus("Bomba entregada", "ok")
+    else
+        log("BOMBA: entrega dudosa")
+        setStatus("Bomba dudosa", "bad")
+    end
     busy = false
 end
-local function steal(car)
+
+-- Acciones sueltas
+local function stealEmpty()
     if busy then return end
-    if not car then log("ROBAR: sin carro vacio") return end
-    log("ROBAR " .. car.Name .. " montado=" .. tostring(stealTrick(car)))
+    local c = nearestCar(K.stealRadius, true)
+    if not c then log("ROBAR: sin carro vacio") return end
+    local s = findSeat(c)
+    if not s then return end
+    rawTP(s.Position + Vector3.new(0, 2, 0))
+    log("ROBAR " .. c.Name .. " montado=" .. tostring(forceSit(s)))
+end
+local function bringCar()
+    if busy then return end
+    local c = nearestCar(600, false)
+    if not c then log("TRAER: sin carro") return end
+    local _, _, hrp = getChar()
+    if not hrp then return end
+    log("TRAER " .. c.Name .. " ok=" .. tostring(bringToAnchor(c, hrp.Position)))
+end
+local function damageCar()
+    if busy then return end
+    local c = nearestCar(600, false)
+    if not c then log("DANO: sin carro") return end
+    local _, _, hrp = getChar()
+    if not hrp then return end
+    crashToFire(c, hrp.Position)
 end
 local function launch(car, targetPos)
     if busy or not car then return end
     local c, h = getChar()
     if not h then return end
-    if not seated(h, findSeat(car)) and not stealTrick(car) then log("LANZAR: no monte") return end
+    if not seated(h, findSeat(car)) and not grabSeat(car) then log("LANZAR: no monte") return end
     local r = carRoot(car)
     if not r then return end
-    car:PivotTo(CFrame.new(r.Position + Vector3.new(0, CFG.liftHeight, 0)))
+    car:PivotTo(CFrame.new(r.Position + Vector3.new(0, K.liftHeight, 0)))
     r = carRoot(car)
     task.wait(0.15)
     local dir
@@ -278,7 +1726,7 @@ local function launch(car, targetPos)
     else
         dir = workspace.CurrentCamera.CFrame.LookVector
     end
-    r.AssemblyLinearVelocity = dir * CFG.launchSpeed
+    r.AssemblyLinearVelocity = dir * K.launchSpeed
     task.wait(0.12)
     pcall(function() h.Sit = false end)
     local _, _, hrp = getChar()
@@ -286,9 +1734,10 @@ local function launch(car, targetPos)
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
     end
-    r.AssemblyLinearVelocity = dir * CFG.launchSpeed
+    r.AssemblyLinearVelocity = dir * K.launchSpeed
     log("LANZADO " .. car.Name)
 end
+-- ESCAPE: TP a los 3 carros mas cercanos, probando cada uno hasta sentarse.
 local function escape()
     if busy then return end
     local c, h, hrp = getChar()
@@ -299,105 +1748,110 @@ local function escape()
     rp.RespectCanCollide = true
     local hit = workspace:Raycast(hrp.Position + Vector3.new(0, 2, 0), Vector3.new(0, 100, 0), rp)
     if not hit then log("ESCAPE: no hay techo") return end
-    local car = nearestCar(CFG.escapeCarDist, false)
-    if not car then log("ESCAPE: sin carro cerca") return end
-    local ps = passSeats(car)[1] or findSeat(car)
-    if not ps then return end
-    rawTP(ps.Position + Vector3.new(0, 2, 0))
-    interact(ps, "E")
-    for _ = 1, 6 do
-        RunService.Heartbeat:Wait()
-        local _, hh = getChar()
-        if seated(hh, ps) then break end
-        interact(ps, "E")
+
+    local near = {}
+    for _, car in ipairs(listCars()) do
+        local r = carRoot(car)
+        if r then
+            local d = (r.Position - hrp.Position).Magnitude
+            if d <= K.escapeCarDist then near[#near + 1] = {car = car, d = d} end
+        end
     end
-    task.wait(0.3)
-    local _, h2 = getChar()
-    log("ESCAPE sentado=" .. tostring(h2 and h2.Sit))
-    if h2 then
-        pcall(function() h2.Sit = false end)
-        pcall(function() h2:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    table.sort(near, function(a, b) return a.d < b.d end)
+    if #near == 0 then log("ESCAPE: sin carro cerca") return end
+
+    for i = 1, math.min(3, #near) do
+        local car = near[i].car
+        local ps = passSeats(car)[1] or findSeat(car)
+        if ps then
+            rawTP(ps.Position + Vector3.new(0, 2, 0))
+            if forceSit(ps) then
+                log("ESCAPE sentado en " .. car.Name)
+                task.wait(0.25)
+                local _, h2 = getChar()
+                if h2 then
+                    pcall(function() h2.Sit = false end)
+                    pcall(function() h2:ChangeState(Enum.HumanoidStateType.Jumping) end)
+                end
+                log("ESCAPE ok")
+                return
+            end
+            log("ESCAPE fallo carro " .. i)
+        end
     end
+    log("ESCAPE: ningun carro acepto")
 end
 
--- ============================ UI ============================================
-local old = LP.PlayerGui:FindFirstChild("CaosKitGUI")
-if old then old:Destroy() end
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "CaosKitGUI"
-gui.ResetOnSpawn = false
-gui.DisplayOrder = 999997
-gui.IgnoreGuiInset = true
-gui.Parent = LP:WaitForChild("PlayerGui")
-
-local function new(cl, pr, pa)
-    local o = Instance.new(cl)
-    for k, v in pairs(pr) do o[k] = v end
-    if pa then o.Parent = pa end
-    return o
-end
-local function corner(p, r) return new("UICorner", {CornerRadius = UDim.new(0, r or 7)}, p) end
-local function btn(pa, t, x, y, w, h, col, fn)
-    local b = new("TextButton", {
-        Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(x, y),
-        BackgroundColor3 = col, Text = t, TextColor3 = Color3.fromRGB(237, 242, 255),
-        TextSize = 10, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 6,
-    }, pa)
-    corner(b, 7)
-    b.MouseButton1Click:Connect(function() task.spawn(function() pcall(fn) end) end)
-    return b
-end
-
--- PANEL CX
-local panel = new("Frame", {
-    Size = UDim2.fromOffset(300, 380), Position = UDim2.fromOffset(12, 60),
-    BackgroundColor3 = Color3.fromRGB(14, 16, 28), BackgroundTransparency = 0.04,
-    Active = true, Visible = false, ZIndex = 3,
+-- ============================ UI CAOS =======================================
+local CW, CH2 = 300, 438
+local cRoot, cPanel, cScale, carList
+local cxOrb = new("TextButton", {
+    Size = UDim2.fromOffset(46, 46), Position = UDim2.new(1, -54, 0.32, 54),
+    BackgroundColor3 = C.orange, Text = "CX", TextColor3 = C.void,
+    TextSize = 13, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 40,
 }, gui)
-corner(panel, 12)
-new("UIStroke", {Color = Color3.fromRGB(255, 132, 40), Thickness = 1.5}, panel)
+corner(cxOrb, 23)
+stroke(cxOrb, C.void, 2, 0.3)
 
-local head = new("Frame", {
-    Size = UDim2.fromOffset(300, 30), BackgroundColor3 = Color3.fromRGB(32, 37, 58),
-    Active = true, ZIndex = 6,
-}, panel)
-corner(head, 12)
-new("TextLabel", {
-    Size = UDim2.fromOffset(120, 30), Position = UDim2.fromOffset(10, 0),
-    BackgroundTransparency = 1, Text = "CAOS KIT", TextColor3 = Color3.fromRGB(255, 132, 40),
-    TextSize = 13, Font = Enum.Font.GothamBold, ZIndex = 7,
-}, head)
-btn(head, "STOP", 232, 4, 34, 22, Color3.fromRGB(44, 51, 76), function()
+local function clampCaos(x, y)
+    local vp = viewport()
+    local w, h = cRoot.AbsoluteSize.X, cRoot.AbsoluteSize.Y
+    return math.clamp(x, 2, math.max(2, vp.X - w - 2)), math.clamp(y, 2, math.max(2, vp.Y - h - 2))
+end
+local function clampCxOrb(x, y)
+    local vp = viewport()
+    return math.clamp(x, 4, vp.X - 50), math.clamp(y, 4, vp.Y - 50)
+end
+
+cRoot = new("Frame", {
+    Size = UDim2.fromOffset(CW, CH2), Position = UDim2.fromOffset(12, 60),
+    BackgroundTransparency = 1, Visible = false, ZIndex = 2,
+}, gui)
+cPanel = new("Frame", {
+    Size = UDim2.fromOffset(CW, CH2), BackgroundColor3 = C.bg,
+    BackgroundTransparency = 0.03, Active = true, ZIndex = 3,
+}, cRoot)
+corner(cPanel, 14)
+stroke(cPanel, C.orange, 1.5)
+cScale = new("UIScale", {Scale = CFG.uiScale}, cPanel)
+
+local cHead = new("Frame", {
+    Size = UDim2.fromOffset(CW, 30), BackgroundColor3 = C.raise, Active = true, ZIndex = 6,
+}, cPanel)
+corner(cHead, 14)
+grad(cHead, C.raise, C.surface, 0)
+lbl(cHead, "CAOS KIT", 10, 0, 120, 30, 13, C.orange, Enum.Font.GothamBold, 7)
+btn(cHead, "STOP", 232, 4, 34, 22, C.track, C.red, 9, 8, function()
     cancelSeq = true
+    cancel = true
     log("STOP solicitado")
 end)
-btn(head, "X", 270, 4, 24, 22, Color3.fromRGB(44, 51, 76), function() panel.Visible = false end)
+btn(cHead, "X", 270, 4, 24, 22, C.track, C.muted, 10, 8, function()
+    cRoot.Visible = false
+end)
 
-local orb = new("TextButton", {
-    Size = UDim2.fromOffset(44, 44), Position = UDim2.new(1, -52, 0.4, 0),
-    BackgroundColor3 = Color3.fromRGB(255, 132, 40), Text = "CX",
-    TextColor3 = Color3.fromRGB(10, 12, 20), TextSize = 12, Font = Enum.Font.GothamBold,
-    AutoButtonColor = false, ZIndex = 40,
-}, gui)
-corner(orb, 22)
-orb.MouseButton1Click:Connect(function() panel.Visible = not panel.Visible end)
+local vChip = new("Frame", {
+    Size = UDim2.fromOffset(284, 22), Position = UDim2.fromOffset(8, 34),
+    BackgroundColor3 = C.surface, ZIndex = 5,
+}, cPanel)
+corner(vChip, 7)
+local vLbl = lbl(vChip, "victima: ninguna", 10, 0, 240, 22, 11, C.amber, Enum.Font.GothamBold, 6)
+btn(vChip, "x", 256, 2, 24, 18, C.track, C.muted, 10, 7, function()
+    selected = nil
+    vLbl.Text = "victima: ninguna"
+    targetLbl.Text = "Objetivo: ninguno"
+    refreshPlayers()
+end)
 
--- VICTIMAS
-new("TextLabel", {
-    Size = UDim2.fromOffset(120, 14), Position = UDim2.fromOffset(8, 34),
-    BackgroundTransparency = 1, Text = "VICTIMAS (BOMBA)", TextColor3 = Color3.fromRGB(255, 76, 96),
-    TextSize = 9, Font = Enum.Font.GothamBold, ZIndex = 5,
-}, panel)
-local vicList = new("ScrollingFrame", {
-    Size = UDim2.fromOffset(284, 78), Position = UDim2.fromOffset(8, 50),
-    BackgroundColor3 = Color3.fromRGB(22, 26, 42), BorderSizePixel = 0,
-    ScrollBarThickness = 4, ScrollBarImageColor3 = Color3.fromRGB(255, 76, 96),
-    CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 5,
-}, panel)
-corner(vicList, 6)
+local cVicList = new("ScrollingFrame", {
+    Size = UDim2.fromOffset(284, 56), Position = UDim2.fromOffset(8, 58),
+    BackgroundColor3 = C.surface, BorderSizePixel = 0, ScrollBarThickness = 4,
+    ScrollBarImageColor3 = C.orange, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 5,
+}, cPanel)
+corner(cVicList, 7)
+
 local function refreshVic()
-    for _, ch in ipairs(vicList:GetChildren()) do
+    for _, ch in ipairs(cVicList:GetChildren()) do
         if ch:IsA("TextButton") then ch:Destroy() end
     end
     local y = 3
@@ -405,80 +1859,127 @@ local function refreshVic()
         if pl ~= LP then
             local b = new("TextButton", {
                 Size = UDim2.fromOffset(272, 22), Position = UDim2.fromOffset(4, y),
-                BackgroundColor3 = (selectedVictim == pl) and Color3.fromRGB(255, 76, 96) or Color3.fromRGB(44, 51, 76),
-                Text = pl.DisplayName .. " @" .. pl.Name, TextColor3 = Color3.fromRGB(237, 242, 255),
+                BackgroundColor3 = (selected == pl) and C.orange or C.raise,
+                Text = pl.DisplayName .. " @" .. pl.Name,
+                TextColor3 = (selected == pl) and C.void or C.text,
                 TextSize = 10, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
                 AutoButtonColor = false, ZIndex = 6,
-            }, vicList)
+            }, cVicList)
             corner(b, 5)
+            pad(b, 8, 8, 0, 0)
             b.MouseButton1Click:Connect(function()
-                selectedVictim = pl
+                selected = pl
+                vLbl.Text = "victima: " .. pl.Name
+                targetLbl.Text = "Objetivo: " .. pl.Name
                 refreshVic()
+                refreshPlayers()
                 log("victima=" .. pl.Name)
             end)
             y = y + 25
         end
     end
-    vicList.CanvasSize = UDim2.fromOffset(0, math.max(y + 4, 10))
+    cVicList.CanvasSize = UDim2.fromOffset(0, math.max(y + 4, 10))
 end
 
-local function curCar() return nearestCar(600, false) end
+lbl(cPanel, "CARRO", 8, 118, 60, 14, 9, C.cyan, Enum.Font.GothamBold, 5)
+btn(cPanel, "TRAER", 8, 133, 138, 28, C.cyan, C.void, 10, 6, bringCar)
+btn(cPanel, "DANO CHOQUE", 154, 133, 138, 28, C.amber, C.void, 10, 6, damageCar)
+btn(cPanel, "LANZAR (MIRA)", 8, 163, 138, 26, C.violet, C.text, 10, 6, function()
+    launch(nearestCar(600, false), nil)
+end)
+btn(cPanel, "LANZAR (VICTIMA)", 154, 163, 138, 26, C.violet, C.text, 10, 6, function()
+    launch(nearestCar(600, false), victimPos())
+end)
+btn(cPanel, "ROBAR VACIO", 8, 191, 138, 26, C.green, C.void, 10, 6, stealEmpty)
+btn(cPanel, "ESCAPE CERRADO", 154, 191, 138, 26, C.red, C.text, 10, 6, escape)
 
--- SECCION CARRO
-new("TextLabel", {
-    Size = UDim2.fromOffset(120, 14), Position = UDim2.fromOffset(8, 132),
-    BackgroundTransparency = 1, Text = "CARRO", TextColor3 = Color3.fromRGB(0, 209, 255),
-    TextSize = 9, Font = Enum.Font.GothamBold, ZIndex = 5,
-}, panel)
-btn(panel, "TRAER (AGARRAR)", 8, 148, 138, 30, Color3.fromRGB(0, 209, 255), function()
-    local c = curCar() if c then bringCar(c) else log("sin carro") end
-end)
-btn(panel, "DANO CHOQUE", 154, 148, 138, 30, Color3.fromRGB(255, 187, 56), function()
-    local c = curCar() if c then crashToFire(c) else log("sin carro") end
-end)
-btn(panel, "LANZAR (MIRA)", 8, 182, 138, 28, Color3.fromRGB(160, 94, 255), function()
-    local c = curCar() if c then launch(c, nil) else log("sin carro") end
-end)
-btn(panel, "LANZAR (VICTIMA)", 154, 182, 138, 28, Color3.fromRGB(160, 94, 255), function()
-    local c = curCar() if c then launch(c, victimPos()) else log("sin carro") end
-end)
-btn(panel, "ROBAR VACIO", 8, 214, 138, 28, Color3.fromRGB(0, 206, 132), function()
-    steal(nearestCar(CFG.stealRadius, true))
-end)
-btn(panel, "ESCAPE CERRADO", 154, 214, 138, 28, Color3.fromRGB(255, 76, 96), escape)
+lbl(cPanel, "BOMBA", 8, 219, 60, 14, 9, C.red, Enum.Font.GothamBold, 5)
+local rangeLbl = lbl(cPanel, "", 90, 219, 202, 14, 9, C.muted, Enum.Font.Code, 5, Enum.TextXAlignment.Right)
 
--- SECCION BOMBA
-new("TextLabel", {
-    Size = UDim2.fromOffset(120, 14), Position = UDim2.fromOffset(8, 246),
-    BackgroundTransparency = 1, Text = "BOMBA", TextColor3 = Color3.fromRGB(255, 76, 96),
-    TextSize = 9, Font = Enum.Font.GothamBold, ZIndex = 5,
-}, panel)
-btn(panel, "BOMBA COMPLETA", 8, 262, 284, 34, Color3.fromRGB(255, 76, 96), function()
-    local c = curCar() if c then bomba(c) else log("sin carro") end
-end)
+local modeBtns = {}
+local function setMode(m)
+    pickMode = m
+    for k, b in pairs(modeBtns) do
+        local on = (k == m)
+        recolor(b, on and C.orange or C.track)
+        b.TextColor3 = on and C.void or C.muted
+    end
+    log("modo objetivo: " .. m)
+end
+modeBtns.near = btn(cPanel, "CERCA", 8, 235, 90, 24, C.orange, C.void, 10, 6, function() setMode("near") end)
+modeBtns.sitting = btn(cPanel, "SENTADO", 106, 235, 90, 24, C.track, C.muted, 10, 6, function() setMode("sitting") end)
+modeBtns.manual = btn(cPanel, "ELEGIR", 204, 235, 88, 24, C.track, C.muted, 10, 6, function() setMode("manual") end)
+
+carList = new("ScrollingFrame", {
+    Size = UDim2.fromOffset(284, 50), Position = UDim2.fromOffset(8, 263),
+    BackgroundColor3 = C.surface, BorderSizePixel = 0, ScrollBarThickness = 4,
+    ScrollBarImageColor3 = C.amber, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 5,
+}, cPanel)
+corner(carList, 7)
+
+refreshCars = function()
+    for _, ch in ipairs(carList:GetChildren()) do
+        if ch:IsA("TextButton") then ch:Destroy() end
+    end
+    local _, _, hrp = getChar()
+    local rows = {}
+    if hrp then
+        for _, c in ipairs(listCars()) do
+            local r = carRoot(c)
+            if r then
+                local d = (r.Position - hrp.Position).Magnitude
+                if d <= 1200 then rows[#rows + 1] = {car = c, d = d} end
+            end
+        end
+        table.sort(rows, function(a, b) return a.d < b.d end)
+    end
+    if #rows == 0 then
+        local hint = lbl(carList, "Sin carros en 1200 studs", 8, 14, 250, 20, 10, C.muted, Enum.Font.Gotham, 6)
+        hint.Name = "Hint"
+    end
+    local y = 3
+    for i = 1, math.min(#rows, 24) do
+        local e = rows[i]
+        local isSel = (manualCar == e.car)
+        local b = new("TextButton", {
+            Size = UDim2.fromOffset(272, 21), Position = UDim2.fromOffset(4, y),
+            BackgroundColor3 = isSel and C.amber or C.raise,
+            Text = string.format("%s  ·  %.0f", e.car.Name, e.d),
+            TextColor3 = isSel and C.void or C.text,
+            TextSize = 10, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
+            AutoButtonColor = false, ZIndex = 6,
+        }, carList)
+        corner(b, 5)
+        pad(b, 8, 8, 0, 0)
+        b.MouseButton1Click:Connect(function()
+            manualCar = e.car
+            setMode("manual")
+            refreshCars()
+        end)
+        y = y + 24
+    end
+    carList.CanvasSize = UDim2.fromOffset(0, math.max(y + 3, 10))
+end
+
+btn(cPanel, "BOMBA COMPLETA", 8, 317, 284, 32, C.red, C.text, 12, 6, bomba)
+grad(cPanel:FindFirstChildOfClass("TextButton") or cPanel, C.red, C.orange, 0)
 
 logBox = new("TextBox", {
-    Size = UDim2.fromOffset(284, 74), Position = UDim2.fromOffset(8, 300),
-    BackgroundColor3 = Color3.fromRGB(22, 26, 42), TextColor3 = Color3.fromRGB(237, 242, 255),
-    TextSize = 9, Font = Enum.Font.Code, TextWrapped = true, MultiLine = true,
-    TextEditable = false, ClearTextOnFocus = false, Text = "",
-    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5,
-}, panel)
+    Size = UDim2.fromOffset(284, 82), Position = UDim2.fromOffset(8, 353),
+    BackgroundColor3 = C.surface, TextColor3 = C.text, TextSize = 9, Font = Enum.Font.Code,
+    TextWrapped = true, MultiLine = true, TextEditable = false, ClearTextOnFocus = false,
+    Text = "", TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5,
+}, cPanel)
 corner(logBox, 6)
 
--- PANEL PROXIMIDAD + HIGHLIGHT
+-- PANEL DE PROXIMIDAD
 local prox = new("Frame", {
     Size = UDim2.fromOffset(240, 104), Position = UDim2.new(0.5, -120, 1, -116),
-    BackgroundColor3 = Color3.fromRGB(14, 16, 28), BackgroundTransparency = 0.1,
-    Visible = false, ZIndex = 30,
+    BackgroundColor3 = C.bg, BackgroundTransparency = 0.1, Visible = false, ZIndex = 30,
 }, gui)
 corner(prox, 12)
-new("UIStroke", {Color = Color3.fromRGB(255, 132, 40), Thickness = 1.5}, prox)
-local proxName = new("TextLabel", {
-    Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(10, 6),
-    BackgroundTransparency = 1, Text = "", TextColor3 = Color3.fromRGB(237, 242, 255),
-    TextSize = 12, Font = Enum.Font.GothamBold, ZIndex = 31,
-}, prox)
+stroke(prox, C.orange, 1.5)
+local proxName = lbl(prox, "", 10, 6, 220, 16, 12, C.text, Enum.Font.GothamBold, 31)
 
 local proxCar, proxHL = nil, nil
 local function setHighlight(car)
@@ -487,100 +1988,297 @@ local function setHighlight(car)
         proxHL = Instance.new("Highlight")
         proxHL.Name = "CaosHighlight"
         proxHL.Adornee = car
-        proxHL.FillColor = Color3.fromRGB(255, 132, 40)
+        proxHL.FillColor = C.orange
         proxHL.FillTransparency = 0.62
-        proxHL.OutlineColor = Color3.fromRGB(255, 132, 40)
+        proxHL.OutlineColor = C.orange
         proxHL.OutlineTransparency = 0
         proxHL.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
         proxHL.Parent = gui
     end
 end
 
-local function hop(seat)
-    local c, h, hrp = getChar()
-    if not (hrp and seat) then return false end
-    local d = (seat.Position - hrp.Position).Magnitude
-    if d <= 7 then return true end
-    if d <= 20 then
-        pcall(function() c:PivotTo(CFrame.new(seat.Position + Vector3.new(0, 2, 0))) end)
-        task.wait(0.1)
-        return true
-    end
-    log("acercate mas (estas a " .. string.format("%.0f", d) .. ")")
-    return false
-end
-
-btn(prox, "SUBIR", 10, 34, 105, 26, Color3.fromRGB(0, 206, 132), function()
+btn(prox, "SUBIR", 10, 34, 105, 26, C.green, C.void, 10, 31, function()
     if not proxCar then return end
-    local s = findSeat(proxCar)
-    if not s or not hop(s) then return end
-    interact(s, "E")
-    task.wait(0.35)
-    local _, h = getChar()
-    log("SUBIR ok=" .. tostring(seated(h, s)))
+    mountSeat(findSeat(proxCar), "SUBIR")
 end)
-btn(prox, "VIAJERO", 125, 34, 105, 26, Color3.fromRGB(0, 209, 255), function()
+btn(prox, "VIAJERO", 125, 34, 105, 26, C.cyan, C.void, 10, 31, function()
     if not proxCar then return end
     local ps = passSeats(proxCar)[1]
     if not ps then log("sin PassengerSeat") return end
-    if not hop(ps) then return end
-    interact(ps, "E")
-    task.wait(0.35)
-    local _, h = getChar()
-    log("VIAJERO ok=" .. tostring(seated(h, ps)))
+    mountSeat(ps, "VIAJERO")
 end)
 
 local blockState = {}
 local blockBtn
-blockBtn = btn(prox, "BLOQUEAR", 10, 64, 105, 26, Color3.fromRGB(255, 187, 56), function()
+blockBtn = btn(prox, "BLOQUEAR", 10, 64, 105, 26, C.amber, C.void, 10, 31, function()
     if not proxCar then return end
     local ps = passSeats(proxCar)[1]
     if not ps then log("sin PassengerSeat") return end
-    if not hop(ps) then return end
     interact(ps, "F")
     blockState[proxCar] = not blockState[proxCar]
     blockBtn.Text = blockState[proxCar] and "DESBLOQ." or "BLOQUEAR"
     log("F -> " .. proxCar.Name .. " estado=" .. tostring(blockState[proxCar]))
 end)
-btn(prox, "TIENDA", 125, 64, 105, 26, Color3.fromRGB(160, 94, 255), function()
+btn(prox, "TIENDA", 125, 64, 105, 26, C.violet, C.text, 10, 31, function()
     if not proxCar then return end
     interact(Instance.new("Seat"), "V")
     log("TIENDA (V) -> " .. proxCar.Name)
 end)
 
--- ============================ LOOP DE PROXIMIDAD ============================
-local accProx = 0
-RunService.Heartbeat:Connect(function(dt)
-    accProx = accProx + dt
-    if accProx < CFG.proxRefresh then return end
-    accProx = 0
-    local _, h, hrp = getChar()
-    if not hrp then
-        prox.Visible = false
-        if proxCar then proxCar = nil setHighlight(nil) end
-        return
+-- ============================ ARRASTRES CAOS ================================
+attachDrag(cHead, cRoot, {kind = "caos", clampFn = clampCaos, onDrop = function() end})
+attachDrag(cxOrb, cxOrb, {
+    kind = "cxorb", clampFn = clampCxOrb,
+    onTap = function() cRoot.Visible = not cRoot.Visible end,
+})
+
+-- ============================ BUCLE CAOS ====================================
+local accProx, accCars = 0, 0
+bind(RunService.Heartbeat, function(dt)
+    if not alive() then return end
+    accProx += dt
+    if accProx >= K.proxRefresh then
+        accProx = 0
+        local _, h, hrp = getChar()
+        if not hrp then
+            prox.Visible = false
+            if proxCar then proxCar = nil setHighlight(nil) end
+        else
+            local car = nearestCar(K.proxDistance, false)
+            if car ~= proxCar then
+                proxCar = car
+                setHighlight(car)
+                if blockBtn then blockBtn.Text = (car and blockState[car]) and "DESBLOQ." or "BLOQUEAR" end
+            end
+            if not car then
+                prox.Visible = false
+            else
+                local r = carRoot(car)
+                proxName.Text = string.format("%s  ·  %.0fm", car.Name, r and (r.Position - hrp.Position).Magnitude or 0)
+                local seat = h and h.SeatPart
+                prox.Visible = not (h and h.Sit and seat and seat:IsDescendantOf(car))
+            end
+        end
     end
-    local car = nearestCar(CFG.proxDistance, false)
-    if car ~= proxCar then
-        proxCar = car
-        setHighlight(car)
-        if blockBtn then blockBtn.Text = (car and blockState[car]) and "DESBLOQ." or "BLOQUEAR" end
+    if cRoot.Visible then
+        accCars += dt
+        if accCars >= K.carPickRefresh then
+            accCars = 0
+            if selected then vLbl.Text = "victima: " .. selected.Name else vLbl.Text = "victima: ninguna" end
+            rangeLbl.Text = K.scanRange >= 1e6 and "rango: sin limite" or string.format("rango: %.0f", K.scanRange)
+            if pickMode == "manual" then refreshCars() end
+        end
     end
-    if not car then prox.Visible = false return end
-    local r = carRoot(car)
-    proxName.Text = string.format("%s  ·  %.0fm", car.Name, r and (r.Position - hrp.Position).Magnitude or 0)
-    local seat = h and h.SeatPart
-    prox.Visible = not (h and h.Sit and seat and seat:IsDescendantOf(car))
 end)
+
+-- ============================ ARRASTRES TP =================================
+attachDrag(header, root, {
+    kind = "panel",
+    clampFn = clampPanel,
+    onMove = function() updatePeek() end,
+    onDrop = function() snapPanel() end,
+    onTap = function()
+        if docked then undock() end
+    end,
+})
+attachDrag(peekBtn, root, {
+    kind = "peek",
+    clampFn = clampPanel,
+    onMove = function() updatePeek() end,
+    onDrop = function() snapPanel() end,
+    onTap = function() undock() end,
+})
+attachDrag(orb, orb, {
+    kind = "orb",
+    clampFn = function(x, y)
+        local vp = viewport()
+        return math.clamp(x, 4, vp.X - 50), math.clamp(y, 4, vp.Y - 50)
+    end,
+    onDrop = function() snapOrb() end,
+    onTap = function()
+        local vis = not root.Visible
+        root.Visible = vis
+        panel.Visible = vis
+        if vis then
+            updatePeek()
+            if docked then undock() end
+        end
+        queueSave()
+    end,
+})
 
 -- ============================ EVENTOS =======================================
-Players.PlayerAdded:Connect(function() task.wait(0.3) refreshVic() end)
-Players.PlayerRemoving:Connect(function(pl)
-    if selectedVictim == pl then selectedVictim = nil end
+bind(searchBox:GetPropertyChangedSignal("Text"), refreshPlayers)
+bind(Players.PlayerAdded, function()
     task.wait(0.3)
-    refreshVic()
+    if alive() then refreshPlayers() refreshVic() end
 end)
-LP.CharacterAdded:Connect(function() task.wait(0.4) refreshVic() end)
+bind(Players.PlayerRemoving, function(pl)
+    if selected == pl then
+        selected = nil
+        targetLbl.Text = "Objetivo: ninguno"
+        vLbl.Text = "victima: ninguna"
+    end
+    task.wait(0.3)
+    if alive() then refreshPlayers() refreshVic() end
+end)
+bind(LP.CharacterAdded, function()
+    task.wait(0.4)
+    if alive() then refreshPlaces() refreshVic() end
+end)
 
+local cam = workspace.CurrentCamera
+if cam then
+    bind(cam:GetPropertyChangedSignal("ViewportSize"), function()
+        if not alive() then return end
+        local x, y = clampPanel(root.AbsolutePosition.X, root.AbsolutePosition.Y)
+        setPanelPos(x, y)
+        clampOrb()
+        updatePeek()
+        local cx, cy = clampCaos(cRoot.AbsolutePosition.X, cRoot.AbsolutePosition.Y)
+        cRoot.Position = UDim2.fromOffset(cx, cy)
+    end)
+end
+
+-- ============================ BUCLE PRINCIPAL ===============================
+local accUI, accDist = 0, 0
+bind(RunService.Heartbeat, function(dt)
+    if not alive() then return end
+
+    if pointer and pointer.kind == "orb" and not pointer.moved and not pointer.lp then
+        if os.clock() - pointer.t0 > 0.6 then
+            pointer.lp = true
+            docked = nil
+            peekBtn.Visible = false
+            root.Visible = true
+            panel.Visible = true
+            local vp = viewport()
+            setPanelPos(12, math.clamp(60, 2, math.max(2, vp.Y - 60)))
+            orb.Position = UDim2.new(1, -54, 0.32, 0)
+            clampOrb()
+            setStatus("Interfaz restaurada", "ok")
+            queueSave()
+        end
+    end
+
+    if hold and os.clock() >= hold.next then
+        hold.next = os.clock() + hold.iv
+        pcall(hold.fn)
+    end
+    if hold and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+        local touching = false
+        for _, t in ipairs(UIS:GetMouseButtonsPressed()) do touching = true end
+        if not touching then hold = nil end
+    end
+
+    if root.Visible and panel.Visible then
+        local boost = running and 2.6 or 1
+        for _, s in ipairs(streaks) do
+            s.y += s.sp * boost * dt
+            if s.y > 36 then s.y = -14 end
+            s.f.Position = UDim2.fromOffset(s.x, math.floor(s.y))
+            s.f.BackgroundTransparency = running and 0.45 or 0.75
+        end
+    end
+
+    accUI += dt
+    if accUI >= 0.08 then
+        accUI = 0
+        if root.Visible then
+            local el = running and (os.clock() - runT0) or 0
+            timeLbl.Text = string.format("%.1fs", el)
+            if running then
+                metaLbl.Text = string.format("int %d/%d  ·  ult %s  ·  mejor %s",
+                    runAttempt, CFG.attempts, fmtDist(lastDist), fmtDist(bestDist))
+                progFill.Size = UDim2.new(math.clamp(runAttempt / math.max(1, CFG.attempts), 0, 1), 0, 1, 0)
+                orbLbl.Text = tostring(runAttempt)
+                orbDot.BackgroundColor3 = C.amber
+            else
+                orbLbl.Text = "TP"
+                orbDot.BackgroundColor3 = (stateKind == "ok" and C.lime)
+                    or (stateKind == "bad" and C.red) or C.cyan
+            end
+            if undoBuf and os.clock() < undoUntil then
+                if nearBtn.Text ~= "DESHACER" then
+                    nearBtn.Text = "DESHACER"
+                    recolor(nearBtn, C.amber)
+                    nearBtn.TextColor3 = C.void
+                end
+            elseif nearBtn.Text ~= "IR AL MAS CERCANO" then
+                nearBtn.Text = "IR AL MAS CERCANO"
+                recolor(nearBtn, C.blue)
+                nearBtn.TextColor3 = C.text
+                undoBuf = nil
+            end
+            if math.abs(root.AbsoluteSize.X - panel.AbsoluteSize.X) > 1 then
+                root.Size = UDim2.fromOffset(panel.AbsoluteSize.X, panel.AbsoluteSize.Y)
+            end
+        end
+    end
+
+    accDist += dt
+    if accDist >= 0.5 then
+        accDist = 0
+        if root.Visible and currentTab == "l" then
+            local _, _, hrp = getChar()
+            for _, r in ipairs(placeRows) do
+                if r.info and r.info.Parent and r.entry then
+                    local d = hrp and (hrp.Position - r.entry.pos).Magnitude or 0
+                    r.info.Text = string.format("%.0f,%.0f,%.0f | %.0f",
+                        r.entry.pos.X, r.entry.pos.Y, r.entry.pos.Z, d)
+                end
+            end
+        end
+        if selected and not selected.Parent then
+            selected = nil
+            targetLbl.Text = "Objetivo: ninguno"
+            vLbl.Text = "victima: ninguna"
+            refreshPlayers()
+            refreshVic()
+        end
+    end
+end)
+
+-- ============================ INIT ==========================================
+local vp0 = viewport()
+local fit = math.min((vp0.Y - 24) / PH, (vp0.X - 24) / PW)
+if fit < 1 then
+    CFG.uiScale = math.clamp(math.floor(fit * 20) / 20, 0.6, 1.4)
+end
+applyScale(CFG.uiScale)
+
+local savedUI = _G.__FALLTP_UI
+if type(savedUI) == "table" then
+    if type(savedUI.tab) == "string" then currentTab = savedUI.tab end
+    if tonumber(savedUI.px) and tonumber(savedUI.py) then
+        setPanelPos(savedUI.px, savedUI.py)
+    end
+    if tonumber(savedUI.ox) and tonumber(savedUI.oy) then
+        orb.Position = UDim2.fromOffset(savedUI.ox, savedUI.oy)
+    end
+end
+cRoot.Position = UDim2.fromOffset(12, math.max(60, vp0.Y - CH2 - 20))
+task.defer(function()
+    task.wait(0.1)
+    if not alive() then return end
+    local x, y = clampPanel(root.AbsolutePosition.X, root.AbsolutePosition.Y)
+    setPanelPos(x, y)
+    clampOrb()
+    updatePeek()
+    local cx, cy = clampCaos(cRoot.AbsolutePosition.X, cRoot.AbsolutePosition.Y)
+    cRoot.Position = UDim2.fromOffset(cx, cy)
+end)
+
+showTab(currentTab == "l" and "l" or currentTab == "a" and "a" or "p")
+syncAll()
+refreshPlayers()
 refreshVic()
-log("CAOS KIT listo · orbe CX = panel")
+refreshPlaces()
+refreshCars()
+drawTele()
+setMode("near")
+setStatus("Listo · " .. #places .. " lugares", "idle")
+metaLbl.Text = string.format("int 0/%d  ·  ult --  ·  mejor --", CFG.attempts)
+velChip.Text = "VEL LLEGADA: " .. string.format("%.0f", CFG.landVel)
+log("CAOS v2 · montaje por Seat:Sit · 3 modos de objetivo")
+print("[FALL TP + CAOS v2] listo")
