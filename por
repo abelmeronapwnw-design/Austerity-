@@ -1,11 +1,13 @@
 --[[
-    Waypoint TP v2 para Delta
+    Waypoint TP v3 para Delta
+
+    Correcciones:
+    - Ajustes visibles correctamente
+    - TP hacia arriba con altura personalizable
+    - Botón "+" por waypoint para crear botón flotante circular arrastrable
+    - Botones flotantes pequeños y circulares
     - Panel arrastrable
     - Scroll en waypoints y ajustes
-    - Selección de waypoints para secuencia
-    - Secuencia mínima de 2 waypoints
-    - Ida y vuelta
-    - TP hacia arriba con altura configurable
 ]]
 
 local Players = game:GetService("Players")
@@ -14,10 +16,10 @@ local LocalPlayer = Players.LocalPlayer
 
 -- ==================== CONFIGURACIÓN ====================
 local Config = {
-    delayTP = 0.5,            -- Delay extra antes de hacer el TP principal
-    delaySecuencia = 1,       -- Delay entre paradas / TP hacia arriba -> destino
-    maxTP = 0,                -- Máximo de teletransportes de destino, 0 = infinito
-    velocidad = 1,            -- Multiplicador de velocidad, divide los delays
+    delayTP = 0.5,            -- Delay extra antes del TP principal
+    delaySecuencia = 1,       -- Delay entre paradas / subida -> destino
+    maxTP = 0,                -- Máximo de TP de destino, 0 = infinito
+    velocidad = 1,            -- Divide los delays
     alturaArriba = 15,        -- Altura del TP hacia arriba
     tpArribaActivo = false,   -- Activar TP hacia arriba antes del destino
     idaYvuelta = false        -- Modo A > B > A
@@ -27,8 +29,11 @@ local Config = {
 local waypoints = {}
 local selectedOrder = {}
 local selectedSet = {}
-local idCounter = 0
 
+local waypointFloatButtons = {}
+local waypointFloatActive = {}
+
+local idCounter = 0
 local seqIndex = 1
 local seqDir = 1
 local autoActive = false
@@ -47,6 +52,12 @@ local function round(obj, radius)
     corner.Parent = obj
 end
 
+local function circle(obj)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = obj
+end
+
 -- ==================== GUI PARENT ====================
 local guiParent = LocalPlayer:WaitForChild("PlayerGui")
 if type(gethui) == "function" then
@@ -58,7 +69,7 @@ end
 
 -- ==================== GUI BASE ====================
 local gui = Instance.new("ScreenGui")
-gui.Name = "WaypointTP_v2"
+gui.Name = "WaypointTP_v3"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 999999
@@ -83,8 +94,8 @@ if camera then
     screenY = camera.ViewportSize.Y
 end
 
-local panelW = clamp(screenX * 0.95, 280, 430)
-local panelH = clamp(screenY * 0.82, 380, 560)
+local panelW = clamp(screenX * 0.95, 280, 440)
+local panelH = clamp(screenY * 0.82, 390, 580)
 
 local panel = Instance.new("Frame")
 panel.Size = UDim2.new(0, panelW, 0, panelH)
@@ -108,7 +119,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -80, 1, 0)
 titleLabel.Position = UDim2.new(0, 10, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "Waypoint TP v2"
+titleLabel.Text = "Waypoint TP v3"
 titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 titleLabel.TextSize = 16
 titleLabel.Font = Enum.Font.GothamBold
@@ -218,6 +229,7 @@ wpScroll.BackgroundTransparency = 1
 wpScroll.BorderSizePixel = 0
 wpScroll.ScrollBarThickness = 4
 wpScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+wpScroll.ScrollingDirection = Enum.ScrollingDirection.Y
 wpScroll.Parent = waypointsPage
 
 local wpListLayout = Instance.new("UIListLayout")
@@ -243,30 +255,43 @@ settingsScroll.BackgroundTransparency = 1
 settingsScroll.BorderSizePixel = 0
 settingsScroll.ScrollBarThickness = 4
 settingsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+settingsScroll.ScrollingDirection = Enum.ScrollingDirection.Y
 settingsScroll.Parent = settingsPage
+
+local settingsContainer = Instance.new("Frame")
+settingsContainer.Size = UDim2.new(1, -8, 0, 0)
+settingsContainer.Position = UDim2.new(0, 4, 0, 0)
+settingsContainer.BackgroundTransparency = 1
+settingsContainer.Parent = settingsScroll
+
+pcall(function()
+    settingsContainer.AutomaticSize = Enum.AutomaticSize.Y
+end)
 
 local settingsList = Instance.new("UIListLayout")
 settingsList.Padding = UDim.new(0, 5)
 settingsList.SortOrder = Enum.SortOrder.LayoutOrder
-settingsList.Parent = settingsScroll
+settingsList.Parent = settingsContainer
 
 local settingOrder = 0
 
 local function updateSettingsCanvas()
-    settingsScroll.CanvasSize = UDim2.new(0, 0, 0, settingsList.AbsoluteContentSize.Y + 10)
+    settingsScroll.CanvasSize = UDim2.new(0, 0, 0, settingsList.AbsoluteContentSize.Y + 20)
 end
 
-settingsList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateSettingsCanvas)
+settingsList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    task.defer(updateSettingsCanvas)
+end)
 
 local function addNumberRow(labelText, default, onChange)
     settingOrder = settingOrder + 1
 
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, -8, 0, 32)
+    row.Size = UDim2.new(1, 0, 0, 32)
     row.BackgroundColor3 = Color3.fromRGB(38, 38, 55)
     row.BorderSizePixel = 0
     row.LayoutOrder = settingOrder
-    row.Parent = settingsList
+    row.Parent = settingsContainer
     round(row, 6)
 
     local label = Instance.new("TextLabel")
@@ -296,6 +321,7 @@ local function addNumberRow(labelText, default, onChange)
     round(box, 5)
 
     local current = default
+
     box.FocusLost:Connect(function()
         local value = tonumber(box.Text)
         if value == nil then
@@ -316,7 +342,7 @@ local function addToggleRow(labelText, default, onChange)
     local state = default
 
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -8, 0, 32)
+    btn.Size = UDim2.new(1, 0, 0, 32)
     btn.BackgroundColor3 = Color3.fromRGB(38, 38, 55)
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
     btn.TextSize = 12
@@ -324,7 +350,7 @@ local function addToggleRow(labelText, default, onChange)
     btn.BorderSizePixel = 0
     btn.LayoutOrder = settingOrder
     btn.TextWrapped = true
-    btn.Parent = settingsList
+    btn.Parent = settingsContainer
     round(btn, 6)
 
     local function update()
@@ -350,9 +376,8 @@ local function addNote(text)
     settingOrder = settingOrder + 1
 
     local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, -8, 0, 55)
+    label.Size = UDim2.new(1, 0, 0, 60)
     label.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
-    label.BackgroundTransparency = 0
     label.Text = text
     label.TextColor3 = Color3.fromRGB(210, 210, 210)
     label.TextSize = 11
@@ -362,7 +387,7 @@ local function addNote(text)
     label.TextYAlignment = Enum.TextYAlignment.Top
     label.BorderSizePixel = 0
     label.LayoutOrder = settingOrder
-    label.Parent = settingsList
+    label.Parent = settingsContainer
     round(label, 6)
 
     local padding = Instance.new("UIPadding")
@@ -401,23 +426,26 @@ addToggleRow("Ida y vuelta (A > B > A)", Config.idaYvuelta, function(v)
 end)
 
 addNote("La velocidad divide los delays. El TP hacia arriba usa el Delay de secuencia como espera antes de ir al destino.")
+addNote("El botón '+' de cada waypoint crea un botón circular arrastrable en pantalla. Si lo tocas, te hace TP directo a ese waypoint.")
 
--- ==================== BOTÓN FLOTANTE ====================
+task.defer(updateSettingsCanvas)
+
+-- ==================== BOTÓN FLOTANTE GLOBAL ====================
 local floatButton = Instance.new("TextButton")
-floatButton.Size = UDim2.new(0, 68, 0, 68)
-floatButton.Position = UDim2.new(0.82, -80, 0.55, 0)
+floatButton.Size = UDim2.new(0, 60, 0, 60)
+floatButton.Position = UDim2.new(0.82, -70, 0.55, 0)
 floatButton.BackgroundColor3 = Color3.fromRGB(120, 60, 220)
 floatButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 floatButton.Text = "TP"
-floatButton.TextSize = 20
+floatButton.TextSize = 18
 floatButton.Font = Enum.Font.GothamBold
 floatButton.BorderSizePixel = 0
 floatButton.Visible = false
 floatButton.ZIndex = 10
 floatButton.Parent = gui
-round(floatButton, 14)
+circle(floatButton)
 
--- ==================== FUNCIONES INTERNAS ====================
+-- ==================== FUNCIONES ====================
 local function resetSequencePointer()
     seqIndex = 1
     seqDir = 1
@@ -474,13 +502,21 @@ local function notify(msg)
     end)
 end
 
+-- Forward declarations
 local refreshList
+local destroyWaypointFloat
+local createWaypointFloat
+local toggleWaypointFloat
+local executeTeleport
+local makeDraggableClickable
 
 local function deleteWaypoint(id)
     if autoActive then
         notify("Detén la secuencia antes de editar waypoints.")
         return
     end
+
+    destroyWaypointFloat(id)
 
     for i, wp in ipairs(waypoints) do
         if wp.id == id then
@@ -551,7 +587,7 @@ local function waitSpeed(t)
     task.wait(math.max(0, tonumber(t) or 0) / getSpeed())
 end
 
-local function executeTeleport(destPos)
+executeTeleport = function(destPos)
     if teleportLock then
         return false
     end
@@ -559,6 +595,7 @@ local function executeTeleport(destPos)
     teleportLock = true
 
     local ok = pcall(function()
+        -- Primero TP hacia arriba si está activado
         if Config.tpArribaActivo then
             local root = getRootPart()
             if root then
@@ -567,6 +604,7 @@ local function executeTeleport(destPos)
             end
         end
 
+        -- Luego TP al destino
         local root = getRootPart()
         if root then
             root.CFrame = CFrame.new(destPos)
@@ -582,6 +620,161 @@ local function executeTeleport(destPos)
     return ok
 end
 
+local function makePanelDraggable(dragFrame, handle)
+    local dragging = false
+    local dragStart = nil
+    local startPos = nil
+
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = dragFrame.Position
+        end
+    end)
+
+    UIS.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            dragFrame.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+end
+
+makeDraggableClickable = function(obj, onClick)
+    local dragging = false
+    local moved = false
+    local dragStart = nil
+    local startPos = nil
+
+    obj.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = false
+            dragStart = input.Position
+            startPos = obj.Position
+        end
+    end)
+
+    local changedConn = UIS.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+
+            if math.abs(delta.X) > 8 or math.abs(delta.Y) > 8 then
+                moved = true
+            end
+
+            if moved then
+                obj.Position = UDim2.new(
+                    startPos.X.Scale,
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale,
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end
+    end)
+
+    obj.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+
+            if not moved and onClick then
+                onClick()
+            end
+        end
+    end)
+
+    local endedConn = UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    obj.Destroying:Connect(function()
+        pcall(function()
+            changedConn:Disconnect()
+        end)
+        pcall(function()
+            endedConn:Disconnect()
+        end)
+    end)
+end
+
+destroyWaypointFloat = function(id)
+    local btn = waypointFloatButtons[id]
+    if btn then
+        btn:Destroy()
+    end
+
+    waypointFloatButtons[id] = nil
+    waypointFloatActive[id] = false
+end
+
+createWaypointFloat = function(wp)
+    if waypointFloatButtons[wp.id] then
+        waypointFloatButtons[wp.id].Visible = true
+        waypointFloatActive[wp.id] = true
+        return
+    end
+
+    local activeCount = 0
+    for _, isActive in pairs(waypointFloatActive) do
+        if isActive then
+            activeCount = activeCount + 1
+        end
+    end
+
+    local btn = Instance.new("TextButton")
+    btn.Name = "FloatWP_" .. tostring(wp.id)
+    btn.Size = UDim2.new(0, 44, 0, 44)
+    btn.Position = UDim2.new(0.8, -55, 0.2 + ((activeCount % 7) * 0.09), 0)
+    btn.BackgroundColor3 = Color3.fromRGB(95, 60, 180)
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Text = tostring(wp.id)
+    btn.TextSize = 16
+    btn.Font = Enum.Font.GothamBold
+    btn.BorderSizePixel = 0
+    btn.ZIndex = 20
+    btn.Parent = gui
+    circle(btn)
+
+    makeDraggableClickable(btn, function()
+        task.spawn(function()
+            executeTeleport(wp.position)
+        end)
+    end)
+
+    waypointFloatButtons[wp.id] = btn
+    waypointFloatActive[wp.id] = true
+end
+
+toggleWaypointFloat = function(id)
+    local wp = getWaypointById(id)
+    if not wp then
+        return
+    end
+
+    if waypointFloatActive[id] then
+        destroyWaypointFloat(id)
+    else
+        createWaypointFloat(wp)
+    end
+
+    refreshList()
+end
+
 local function getRouteIds()
     if #selectedOrder > 0 then
         return selectedOrder
@@ -591,6 +784,7 @@ local function getRouteIds()
     for _, wp in ipairs(waypoints) do
         table.insert(ids, wp.id)
     end
+
     return ids
 end
 
@@ -773,7 +967,7 @@ refreshList = function()
         end
 
         local selectBtn = Instance.new("TextButton")
-        selectBtn.Size = UDim2.new(1, -94, 1, 0)
+        selectBtn.Size = UDim2.new(1, -100, 1, 0)
         selectBtn.Position = UDim2.new(0, 0, 0, 0)
         selectBtn.Text = selectText
         selectBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -794,17 +988,40 @@ refreshList = function()
             toggleSelect(wp.id)
         end)
 
+        -- Botón para crear/quitar botón flotante individual
+        local floatCreateBtn = Instance.new("TextButton")
+        floatCreateBtn.Size = UDim2.new(0, 28, 0, 28)
+        floatCreateBtn.Position = UDim2.new(1, -94, 0, 5)
+        floatCreateBtn.Text = waypointFloatActive[wp.id] and "-" or "+"
+        floatCreateBtn.TextSize = 14
+        floatCreateBtn.Font = Enum.Font.GothamBold
+        floatCreateBtn.BorderSizePixel = 0
+        floatCreateBtn.Parent = item
+
+        if waypointFloatActive[wp.id] then
+            floatCreateBtn.BackgroundColor3 = Color3.fromRGB(60, 150, 80)
+        else
+            floatCreateBtn.BackgroundColor3 = Color3.fromRGB(95, 60, 170)
+        end
+
+        circle(floatCreateBtn)
+
+        floatCreateBtn.MouseButton1Click:Connect(function()
+            toggleWaypointFloat(wp.id)
+        end)
+
+        -- TP directo
         local tpBtn = Instance.new("TextButton")
-        tpBtn.Size = UDim2.new(0, 44, 1, 0)
-        tpBtn.Position = UDim2.new(1, -90, 0, 0)
+        tpBtn.Size = UDim2.new(0, 28, 0, 28)
+        tpBtn.Position = UDim2.new(1, -62, 0, 5)
         tpBtn.BackgroundColor3 = Color3.fromRGB(60, 120, 190)
         tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         tpBtn.Text = "TP"
-        tpBtn.TextSize = 12
+        tpBtn.TextSize = 11
         tpBtn.Font = Enum.Font.GothamBold
         tpBtn.BorderSizePixel = 0
         tpBtn.Parent = item
-        round(tpBtn, 5)
+        circle(tpBtn)
 
         tpBtn.MouseButton1Click:Connect(function()
             task.spawn(function()
@@ -812,17 +1029,18 @@ refreshList = function()
             end)
         end)
 
+        -- Borrar
         local delBtn = Instance.new("TextButton")
-        delBtn.Size = UDim2.new(0, 42, 1, 0)
-        delBtn.Position = UDim2.new(1, -44, 0, 0)
+        delBtn.Size = UDim2.new(0, 28, 0, 28)
+        delBtn.Position = UDim2.new(1, -30, 0, 5)
         delBtn.BackgroundColor3 = Color3.fromRGB(170, 60, 60)
         delBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         delBtn.Text = "X"
-        delBtn.TextSize = 12
+        delBtn.TextSize = 11
         delBtn.Font = Enum.Font.GothamBold
         delBtn.BorderSizePixel = 0
         delBtn.Parent = item
-        round(delBtn, 5)
+        circle(delBtn)
 
         delBtn.MouseButton1Click:Connect(function()
             deleteWaypoint(wp.id)
@@ -841,6 +1059,7 @@ local function addWaypoint()
     end
 
     idCounter = idCounter + 1
+
     table.insert(waypoints, {
         id = idCounter,
         name = "WP " .. idCounter,
@@ -855,6 +1074,15 @@ local function clearAllWaypoints()
     if autoActive then
         notify("Detén la secuencia antes de limpiar waypoints.")
         return
+    end
+
+    local ids = {}
+    for id in pairs(waypointFloatButtons) do
+        table.insert(ids, id)
+    end
+
+    for _, id in ipairs(ids) do
+        destroyWaypointFloat(id)
     end
 
     waypoints = {}
@@ -915,91 +1143,9 @@ local function setTab(tab)
     end
 end
 
--- ==================== ARRASTRE ====================
-local function makePanelDraggable(dragFrame, handle)
-    local dragging = false
-    local dragStart = nil
-    local startPos = nil
-
-    handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = dragFrame.Position
-        end
-    end)
-
-    UIS.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            dragFrame.Position = UDim2.new(
-                startPos.X.Scale,
-                startPos.X.Offset + delta.X,
-                startPos.Y.Scale,
-                startPos.Y.Offset + delta.Y
-            )
-        end
-    end)
-
-    UIS.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-end
-
-local function makeDraggableClickable(obj, onClick)
-    local dragging = false
-    local moved = false
-    local dragStart = nil
-    local startPos = nil
-
-    obj.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            moved = false
-            dragStart = input.Position
-            startPos = obj.Position
-        end
-    end)
-
-    UIS.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-
-            if math.abs(delta.X) > 8 or math.abs(delta.Y) > 8 then
-                moved = true
-            end
-
-            if moved then
-                obj.Position = UDim2.new(
-                    startPos.X.Scale,
-                    startPos.X.Offset + delta.X,
-                    startPos.Y.Scale,
-                    startPos.Y.Offset + delta.Y
-                )
-            end
-        end
-    end)
-
-    obj.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-
-            if not moved and onClick then
-                onClick()
-            end
-        end
-    end)
-
-    UIS.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-end
-
+-- ==================== CONEXIONES ====================
 makePanelDraggable(panel, topBar)
+
 makeDraggableClickable(mainButton, function()
     panel.Visible = not panel.Visible
 end)
@@ -1008,7 +1154,6 @@ makeDraggableClickable(floatButton, function()
     manualNext()
 end)
 
--- ==================== CONEXIONES ====================
 closeButton.MouseButton1Click:Connect(function()
     panel.Visible = false
 end)
