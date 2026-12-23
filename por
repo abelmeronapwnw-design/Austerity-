@@ -1,13 +1,13 @@
 --[[
-    Waypoint TP v3 para Delta
+    Waypoint TP v4 para Delta
 
-    Correcciones:
-    - Ajustes visibles correctamente
-    - TP hacia arriba con altura personalizable
-    - Botón "+" por waypoint para crear botón flotante circular arrastrable
-    - Botones flotantes pequeños y circulares
-    - Panel arrastrable
-    - Scroll en waypoints y ajustes
+    Fixes:
+    - Sin delays apilados: 1 espera entre paradas + 1 espera de subida (opcional)
+    - Sin lock que saltaba TPs
+    - Ajustes se aplican mientras escribes (Fix FocusLost en Delta)
+    - Delay 0 = máximo (~60 TP/s)
+    - Spam por parada configurable
+    - Contador de TPs visible
 ]]
 
 local Players = game:GetService("Players")
@@ -16,13 +16,13 @@ local LocalPlayer = Players.LocalPlayer
 
 -- ==================== CONFIGURACIÓN ====================
 local Config = {
-    delayTP = 0.5,            -- Delay extra antes del TP principal
-    delaySecuencia = 1,       -- Delay entre paradas / subida -> destino
-    maxTP = 0,                -- Máximo de TP de destino, 0 = infinito
-    velocidad = 1,            -- Divide los delays
+    delayParadas = 0.5,       -- Espera entre parada y parada (0 = máximo)
+    delaySubida = 0.1,        -- Espera entre subida y destino (solo si subida ON)
+    spamPorParada = 1,        -- Cuántas veces repetir el TP en cada destino
+    maxTP = 0,                -- Paradas máximas, 0 = infinito
     alturaArriba = 15,        -- Altura del TP hacia arriba
-    tpArribaActivo = false,   -- Activar TP hacia arriba antes del destino
-    idaYvuelta = false        -- Modo A > B > A
+    tpArribaActivo = false,
+    idaYvuelta = false
 }
 
 -- ==================== DATOS ====================
@@ -37,7 +37,7 @@ local idCounter = 0
 local seqIndex = 1
 local seqDir = 1
 local autoActive = false
-local teleportLock = false
+local tpDone = 0
 local statusText = ""
 local notifyToken = 0
 
@@ -69,7 +69,7 @@ end
 
 -- ==================== GUI BASE ====================
 local gui = Instance.new("ScreenGui")
-gui.Name = "WaypointTP_v3"
+gui.Name = "WaypointTP_v4"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 999999
@@ -119,7 +119,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -80, 1, 0)
 titleLabel.Position = UDim2.new(0, 10, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "Waypoint TP v3"
+titleLabel.Text = "Waypoint TP v4"
 titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 titleLabel.TextSize = 16
 titleLabel.Font = Enum.Font.GothamBold
@@ -283,6 +283,7 @@ settingsList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
     task.defer(updateSettingsCanvas)
 end)
 
+-- FIX: los valores se aplican MIENTRAS escribes, no solo al salir del TextBox
 local function addNumberRow(labelText, default, onChange)
     settingOrder = settingOrder + 1
 
@@ -322,14 +323,20 @@ local function addNumberRow(labelText, default, onChange)
 
     local current = default
 
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        local v = tonumber(box.Text)
+        if v then
+            current = v
+            onChange(v)
+        end
+    end)
+
     box.FocusLost:Connect(function()
-        local value = tonumber(box.Text)
-        if value == nil then
+        local v = tonumber(box.Text)
+        if v == nil then
             box.Text = tostring(current)
         else
-            current = value
-            box.Text = tostring(value)
-            onChange(value)
+            box.Text = tostring(v)
         end
     end)
 
@@ -397,20 +404,20 @@ local function addNote(text)
     padding.Parent = label
 end
 
-addNumberRow("Delay antes de TP (seg)", Config.delayTP, function(v)
-    Config.delayTP = v
+addNumberRow("Delay entre paradas (seg)", Config.delayParadas, function(v)
+    Config.delayParadas = math.max(0, v)
 end)
 
-addNumberRow("Delay de secuencia (seg)", Config.delaySecuencia, function(v)
-    Config.delaySecuencia = v
+addNumberRow("Delay subida (seg)", Config.delaySubida, function(v)
+    Config.delaySubida = math.max(0, v)
+end)
+
+addNumberRow("Spam por parada", Config.spamPorParada, function(v)
+    Config.spamPorParada = math.max(1, math.floor(v))
 end)
 
 addNumberRow("TP máximos, 0 = infinito", Config.maxTP, function(v)
-    Config.maxTP = math.floor(v)
-end)
-
-addNumberRow("Velocidad (x)", Config.velocidad, function(v)
-    Config.velocidad = v
+    Config.maxTP = math.max(0, math.floor(v))
 end)
 
 addNumberRow("Altura TP hacia arriba", Config.alturaArriba, function(v)
@@ -425,8 +432,8 @@ addToggleRow("Ida y vuelta (A > B > A)", Config.idaYvuelta, function(v)
     Config.idaYvuelta = v
 end)
 
-addNote("La velocidad divide los delays. El TP hacia arriba usa el Delay de secuencia como espera antes de ir al destino.")
-addNote("El botón '+' de cada waypoint crea un botón circular arrastrable en pantalla. Si lo tocas, te hace TP directo a ese waypoint.")
+addNote("Delay 0 = lo más rápido posible (~60 TP/s). Spam por parada repite el TP en el mismo destino antes de avanzar. TP máximos cuenta paradas, no spams. Los valores se aplican al escribirlos.")
+addNote("El botón '+' de cada waypoint crea un botón circular arrastrable en pantalla para TP directo.")
 
 task.defer(updateSettingsCanvas)
 
@@ -480,9 +487,10 @@ local function updateInfo()
     end
 
     infoLabel.Text = string.format(
-        "Waypoints: %d | Selección: %d\nRuta: %s%s",
+        "Waypoints: %d | Sel: %d | TPs: %d\nRuta: %s%s",
         #waypoints,
         #selectedOrder,
+        tpDone,
         routeText,
         extra
     )
@@ -505,9 +513,6 @@ end
 -- Forward declarations
 local refreshList
 local destroyWaypointFloat
-local createWaypointFloat
-local toggleWaypointFloat
-local executeTeleport
 local makeDraggableClickable
 
 local function deleteWaypoint(id)
@@ -575,51 +580,52 @@ local function getRootPart()
     return root
 end
 
-local function getSpeed()
-    local speed = tonumber(Config.velocidad) or 1
-    if speed <= 0 then
-        speed = 1
-    end
-    return speed
-end
-
-local function waitSpeed(t)
-    task.wait(math.max(0, tonumber(t) or 0) / getSpeed())
-end
-
-executeTeleport = function(destPos)
-    if teleportLock then
-        return false
-    end
-
-    teleportLock = true
-
-    local ok = pcall(function()
-        -- Primero TP hacia arriba si está activado
-        if Config.tpArribaActivo then
-            local root = getRootPart()
-            if root then
-                root.CFrame = root.CFrame + Vector3.new(0, Config.alturaArriba, 0)
-                waitSpeed(Config.delaySecuencia)
+-- ==================== MOTOR DE TP (SIN LOCK, SIN DELAYS APILADOS) ====================
+local function doStop(destPos)
+    -- Subida opcional: solo si está activada, con su propio delay
+    if Config.tpArribaActivo then
+        local root = getRootPart()
+        if root then
+            root.CFrame = root.CFrame + Vector3.new(0, Config.alturaArriba, 0)
+            if Config.delaySubida > 0 then
+                task.wait(Config.delaySubida)
+            else
+                task.wait()
             end
         end
+    end
 
-        -- Luego TP al destino
+    -- Spam al destino: cada repetición en un frame distinto para que cuente
+    local reps = math.max(1, math.floor(Config.spamPorParada))
+    for i = 1, reps do
         local root = getRootPart()
         if root then
             root.CFrame = CFrame.new(destPos)
         end
-    end)
-
-    teleportLock = false
-
-    if not ok then
-        notify("Error al teleportar.")
+        if i < reps then
+            task.wait()
+        end
     end
 
-    return ok
+    tpDone = tpDone + 1
+    updateInfo()
 end
 
+-- Espera que se puede interrumpir al detener la secuencia
+local function waitInterruptible(t)
+    t = math.max(0, tonumber(t) or 0)
+    if t <= 0 then
+        task.wait()
+        return
+    end
+
+    local elapsed = 0
+    while elapsed < t and autoActive do
+        elapsed = elapsed + task.wait()
+    end
+end
+
+-- ==================== ARRASTRE ====================
 local function makePanelDraggable(dragFrame, handle)
     local dragging = false
     local dragStart = nil
@@ -712,6 +718,7 @@ makeDraggableClickable = function(obj, onClick)
     end)
 end
 
+-- ==================== BOTONES FLOTANTES POR WAYPOINT ====================
 destroyWaypointFloat = function(id)
     local btn = waypointFloatButtons[id]
     if btn then
@@ -722,7 +729,7 @@ destroyWaypointFloat = function(id)
     waypointFloatActive[id] = false
 end
 
-createWaypointFloat = function(wp)
+local function createWaypointFloat(wp)
     if waypointFloatButtons[wp.id] then
         waypointFloatButtons[wp.id].Visible = true
         waypointFloatActive[wp.id] = true
@@ -752,7 +759,7 @@ createWaypointFloat = function(wp)
 
     makeDraggableClickable(btn, function()
         task.spawn(function()
-            executeTeleport(wp.position)
+            doStop(wp.position)
         end)
     end)
 
@@ -760,7 +767,7 @@ createWaypointFloat = function(wp)
     waypointFloatActive[wp.id] = true
 end
 
-toggleWaypointFloat = function(id)
+local function toggleWaypointFloat(id)
     local wp = getWaypointById(id)
     if not wp then
         return
@@ -775,6 +782,7 @@ toggleWaypointFloat = function(id)
     refreshList()
 end
 
+-- ==================== SECUENCIA ====================
 local function getRouteIds()
     if #selectedOrder > 0 then
         return selectedOrder
@@ -829,11 +837,7 @@ end
 
 local function manualNext()
     if autoActive then
-        notify("Detén la secuencia automática primero.")
-        return
-    end
-
-    if teleportLock then
+        notify("La secuencia automática ya está corriendo.")
         return
     end
 
@@ -844,13 +848,9 @@ local function manualNext()
     end
 
     task.spawn(function()
-        if Config.delayTP > 0 then
-            waitSpeed(Config.delayTP)
-        end
-
         local pos = getNextPosition()
         if pos then
-            executeTeleport(pos)
+            doStop(pos)
         end
     end)
 end
@@ -882,36 +882,34 @@ local function startAuto()
 
     seqIndex = 1
     seqDir = 1
+    tpDone = 0
+    updateInfo()
 
     local done = 0
 
     task.spawn(function()
         while autoActive do
+            -- FIX: 0 = infinito de verdad (el valor ya se aplicó al escribirlo)
             if Config.maxTP > 0 and done >= Config.maxTP then
-                stopAuto("Límite de TP alcanzado.")
-                break
-            end
-
-            if Config.delayTP > 0 then
-                waitSpeed(Config.delayTP)
-            end
-
-            if not autoActive then
-                break
+                stopAuto("Límite de TP alcanzado (" .. done .. ").")
+                return
             end
 
             local pos = getNextPosition()
             if not pos then
                 stopAuto("Ruta inválida.")
-                break
+                return
             end
 
-            executeTeleport(pos)
+            doStop(pos)
             done = done + 1
 
-            if Config.delaySecuencia > 0 then
-                waitSpeed(Config.delaySecuencia)
+            if not autoActive then
+                return
             end
+
+            -- UNA sola espera entre paradas (nada de delays apilados)
+            waitInterruptible(Config.delayParadas)
         end
 
         if autoActive then
@@ -988,7 +986,6 @@ refreshList = function()
             toggleSelect(wp.id)
         end)
 
-        -- Botón para crear/quitar botón flotante individual
         local floatCreateBtn = Instance.new("TextButton")
         floatCreateBtn.Size = UDim2.new(0, 28, 0, 28)
         floatCreateBtn.Position = UDim2.new(1, -94, 0, 5)
@@ -1010,7 +1007,6 @@ refreshList = function()
             toggleWaypointFloat(wp.id)
         end)
 
-        -- TP directo
         local tpBtn = Instance.new("TextButton")
         tpBtn.Size = UDim2.new(0, 28, 0, 28)
         tpBtn.Position = UDim2.new(1, -62, 0, 5)
@@ -1025,11 +1021,10 @@ refreshList = function()
 
         tpBtn.MouseButton1Click:Connect(function()
             task.spawn(function()
-                executeTeleport(wp.position)
+                doStop(wp.position)
             end)
         end)
 
-        -- Borrar
         local delBtn = Instance.new("TextButton")
         delBtn.Size = UDim2.new(0, 28, 0, 28)
         delBtn.Position = UDim2.new(1, -30, 0, 5)
