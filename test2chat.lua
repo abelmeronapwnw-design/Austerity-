@@ -1404,7 +1404,7 @@ end
 ;(function()
     local function alive() return genv.PIA == PIA end
     local DEFAULTS = {
-        ver = 8, jumpPower = 1000, height = 110, heightA = 45, lowGravity = 2, anchorWait = 6, legacySpam = false, legacyCount = 45, useFlags = false, fallVel = 0, intervalP = .07, intervalL = .07, countP = 1, countL = 1, afterFree = 0, maxRounds = 0,
+        ver = 8, jumpPower = 300, height = 110, heightA = 45, lowGravity = 2, anchorWait = 6, legacySpam = false, legacyCount = 45, useFlags = false, fallVel = 0, intervalP = .07, intervalL = .07, countP = 1, countL = 1, afterFree = 0, maxRounds = 0,
         offsetY = 3, successDist = 30, telemetry = true,
         airWait = .7, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 2.5, blackTP = true,
     }
