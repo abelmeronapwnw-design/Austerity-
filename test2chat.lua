@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Caos, Autofarm, Soltar/Reset, Armas, Arresto, ESP, Extras
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Carros, Autofarm, Elfos, Soltar/Reset, Armas, Arresto, ESP, Extras
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -1404,9 +1404,9 @@ end
 ;(function()
     local function alive() return genv.PIA == PIA end
     local DEFAULTS = {
-        ver = 5, height = 110, fallVel = 0, intervalP = .07, intervalL = .07, countP = 45, countL = 45, afterFree = 1.0, maxRounds = 0,
-        offsetY = 7, successDist = 30, telemetry = true,
-        airWait = .7, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 1.5, blackTP = true,
+        ver = 8, jumpPower = 1000, height = 110, heightA = 45, lowGravity = 2, anchorWait = 6, legacySpam = false, legacyCount = 45, useFlags = false, fallVel = 0, intervalP = .07, intervalL = .07, countP = 1, countL = 1, afterFree = 0, maxRounds = 0,
+        offsetY = 3, successDist = 30, telemetry = true,
+        airWait = .7, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 2.5, blackTP = true,
     }
 
     -- Config + migracion desde fall_tp_v3.json (solo la primera vez)
@@ -1539,6 +1539,13 @@ end
     -- TP: sube (caida fisica real), espera airWait en el aire y ahi empieza el spam de TP al destino.
     -- Tras el spam se espera confirmSecs sin tocar nada y se verifica la posicion (el servidor puede devolverte despues);
     -- si falla, camina hasta desanclar y repite. Pantalla negra solo mientras estas en el aire.
+    local GRAV0 = workspace.Gravity -- gravedad normal (se restaura siempre)
+    local function pingWin()
+        local ok, p = pcall(function() return pl:GetNetworkPing() end)
+        p = (ok and type(p) == "number") and p or .1
+        if p > 1 then p = p / 1000 end
+        return math.clamp(p * 2 + .15, .25, 1.25)
+    end
     local function enclosed()
         local c, _, hrp = getChar()
         if not hrp then return false end
@@ -1548,22 +1555,37 @@ end
         local hit = workspace:Raycast(hrp.Position, Vector3.new(0, CF.height, 0), rp)
         return hit ~= nil and hit.Instance.CanCollide
     end
+    -- distancia libre hasta el techo (studs); math.huge si no hay
+    local function ceilGap(limit)
+        local c, _, hrp = getChar()
+        if not hrp then return math.huge end
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = {c}
+        local hit = workspace:Raycast(hrp.Position, Vector3.new(0, limit, 0), rp)
+        if hit and hit.Instance.CanCollide then return hit.Distance end
+        return math.huge
+    end
     -- stopFn: la llamada de afuera puede cortar el TP (ej. el autofarm al apagarse); toPlayer: avisa si estas encerrado
     local function runTP(getPos, tag, stopFn, toPlayer)
         if running then setStatus("Ya hay un TP en curso", "run") return false end
         local interval = math.max(.02, toPlayer and CF.intervalP or CF.intervalL)
         local spamCount = math.max(1, math.floor(toPlayer and CF.countP or CF.countL))
-        local function destOf(pos, rv) -- jugadores: siempre al lado (nunca encima), un poco arriba
+        -- devuelve destino y si queda sobre el suelo (true) o en el aire (false)
+        local function destOf(pos, rv)
             local d = pos + Vector3.new(0, CF.offsetY, 0)
             if toPlayer and rv then d = d + rv * 5 end
-            return d
+            local rp = RaycastParams.new()
+            rp.FilterType = Enum.RaycastFilterType.Exclude
+            local ex = {}
+            for _, pp in ipairs(Players:GetPlayers()) do if pp.Character then ex[#ex+1] = pp.Character end end
+            rp.FilterDescendantsInstances = ex
+            local hit = workspace:Raycast(d + Vector3.new(0, 2, 0), Vector3.new(0, -10, 0), rp)
+            if hit and hit.Instance.CanCollide then return Vector3.new(d.X, hit.Position.Y + 3, d.Z), true end
+            return d, false
         end
+        local aerial = false -- el destino de esta corrida esta en el aire
         if not getPos() then setStatus("Destino no disponible", "bad") return false end
-        if toPlayer and enclosed() then
-            setStatus("No se puede hacer TP: estas encerrado", "bad")
-            toast("No se puede hacer TP: estas encerrado")
-            return false
-        end
         running, cancel = true, false
         bestDist, lastDist, runAttempt, tpCount = math.huge, math.huge, 0, 0
         runT0 = os.clock()
@@ -1572,9 +1594,13 @@ end
         if stopBtn then stopBtn.Visible = true end
         setStatus("TP -> " .. tostring(tag), "run")
         local success = false
+        local restoreJump = function() end
         local function near(dest)
             local _, _, hr = getChar()
-            return hr and dest and (hr.Position - dest).Magnitude < CF.successDist, hr and dest and (hr.Position - dest).Magnitude
+            if not (hr and dest) then return nil, nil end
+            local dv = hr.Position - dest
+            if aerial then dv = Vector3.new(dv.X, 0, dv.Z) end -- en el aire se cae: solo cuenta la distancia horizontal
+            return dv.Magnitude < CF.successDist, dv.Magnitude
         end
         local ok, err = pcall(function()
             local c0, _, hrp0 = getChar()
@@ -1595,86 +1621,82 @@ end
                     local t0 = os.clock()
                     while os.clock() - t0 < CF.walkWait do
                         if cancel or not alive() then return end
-                        local _, h2, hrp2 = getChar()
+                        local c2, h2, hrp2 = getChar()
                         if not (h2 and hrp2) or h2.Health <= 0 then return end
+                        -- libre = sin Anchored ni AntiCheatHeld: se reintenta de inmediato
+                        if not hrp2.Anchored and c2:GetAttribute("AntiCheatHeld") ~= true then break end
                         setStatus(string.format("Intento %d | esperando desanclar...", round), "run")
-                        if probe_free(h2, hrp2) then break end
+                        RunService.Heartbeat:Wait()
                     end
                     if not cancel then task.wait(CF.afterFree) end -- ya se mueve: se espera antes del siguiente TP
                     c, h, hrp = getChar()
                     if not hrp then return end
                 end
-                -- subida verificada: si el juego no la acepto (sigue abajo) se repite antes de seguir
-                local yBase = hrp.Position.Y
-                for _ = 1, 6 do
-                    local y0 = hrp.Position.Y
-                    pcall(function() c:PivotTo(CFrame.new(hrp.Position + Vector3.new(0, CF.height, 0))) end)
-                    hrp.AssemblyLinearVelocity = Vector3.new(0, -CF.fallVel, 0)
-                    RunService.Heartbeat:Wait()
-                    c, h, hrp = getChar()
-                    if not (c and h and hrp) or h.Health <= 0 then return end
-                    if hrp.Position.Y > y0 + CF.height * .5 then break end
+                local dest, rolled = nil, false
+                -- super salto: se queda en el aire el tiempo suficiente para que llegue el anclaje
+                local jpSave = { h.UseJumpPower, h.JumpPower }
+                restoreJump = function()
+                    local _, hh = getChar()
+                    if hh then pcall(function() hh.UseJumpPower = jpSave[1] hh.JumpPower = jpSave[2] end) end
                 end
+                h.UseJumpPower = true
+                h.JumpPower = CF.jumpPower
+                pcall(function() h:ChangeState(Enum.HumanoidStateType.Jumping) end)
+                h.Jump = true
                 if CF.blackTP and UI.tpBlack then UI.tpBlack(true, string.format("TP %s\nintento %d", tostring(tag), round)) end
-                local ta = os.clock()
-                while os.clock() - ta < CF.airWait do
-                    if cancel or not alive() then return end
-                    RunService.Heartbeat:Wait()
-                end
-                do -- si el juego no mantuvo la subida (se desincronizo), se repite la ronda sin gastar spam
-                    local _, hA, hrpA = getChar()
-                    if not (hA and hrpA) or hA.Health <= 0 then return end
-                    if hrpA.Position.Y < yBase + CF.height * .4 then
+                do
+                    -- espera la senal de anclaje (HRP.Anchored o AntiCheatHeld) y SOLO entonces teletransporta (sin spam)
+                    local got = false
+                    local tw0 = os.clock()
+                    while os.clock() - tw0 < CF.anchorWait do
+                        if cancel or not alive() or (stopFn and stopFn()) then restoreJump() return end
+                        local ch1, h1, hr1 = getChar()
+                        if not (h1 and hr1) or h1.Health <= 0 then restoreJump() return end
+                        if hr1.Anchored or ch1:GetAttribute("AntiCheatHeld") == true then got = true break end
+                        setStatus(string.format("Intento %d | %s", round, "esperando anclaje..."), "run")
+                        RunService.Heartbeat:Wait()
+                    end
+                    restoreJump()
+                    if not got then
                         if UI.tpBlack then UI.tpBlack(false) end
-                        setStatus(string.format("Intento %d | la subida no se mantuvo, repito", round), "run")
+                        setStatus(string.format("Intento %d | no hubo anclaje, repito", round), "run")
                         continue
                     end
-                end
-                local tStart, phaseB, lastPush = os.clock(), nil, 0
-                local sentAfter, prevD, rolled = 0, nil, false
-                local dest
-                while true do
-                    if cancel or not alive() then return end
-                    local ch2, h3, hrp3 = getChar()
-                    if not (h3 and hrp3) or h3.Health <= 0 then return end
-                    local tp2, rv2 = getPos()
-                    if not tp2 then return end
-                    dest = destOf(tp2, rv2)
-                    local cf = CFrame.new(dest)
-                    pcall(function() ch2:PivotTo(cf) end)
-                    tpCount += 1
-                    hrp3.CFrame = cf
-                    hrp3.AssemblyLinearVelocity = Vector3.zero
-                    hrp3.AssemblyAngularVelocity = Vector3.zero
-                    local tw = os.clock()
-                    repeat RunService.Heartbeat:Wait() until os.clock() - tw >= interval
-                    local d = (hrp3.Position - dest).Magnitude
-                    lastDist = d
-                    if d < bestDist then bestDist = d end
-                    local now = os.clock()
-                    if now - lastPush >= .1 then
-                        lastPush = now
-                        tele[#tele+1] = d
-                        while #tele > 28 do table.remove(tele, 1) end
-                        drawTele()
+                    local d0, g0 = destOf(getPos())
+                    aerial = not g0
+                    local nTP, gap = g0 and 1 or 3, g0 and interval or .7 -- regla: suelo = 1 TP; aire = 3 TP cada 0.7 s
+                    for _ = 1, nTP do
+                        if cancel or not alive() then return end
+                        local ch2, h3, hrp3 = getChar()
+                        if not (h3 and hrp3) or h3.Health <= 0 then return end
+                        local tp2, rv2 = getPos()
+                        if not tp2 then return end
+                        dest = destOf(tp2, rv2)
+                        local cf = CFrame.new(dest)
+                        pcall(function() ch2:PivotTo(cf) end)
+                        tpCount += 1
+                        hrp3.CFrame = cf
+                        hrp3.AssemblyLinearVelocity = Vector3.zero
+                        hrp3.AssemblyAngularVelocity = Vector3.zero
+                        local tw = os.clock()
+                        repeat RunService.Heartbeat:Wait() until os.clock() - tw >= gap
+                        lastDist = (hrp3.Position - dest).Magnitude
+                        if lastDist < bestDist then bestDist = lastDist end
                     end
-                    setStatus(string.format("Intento %d | dist %s", round, fmtDist(d)), "run")
-                    if not phaseB and (d < CF.successDist or now - tStart >= CF.skyMax) then phaseB = now end
-                    if prevD and prevD < CF.successDist and d > CF.successDist + 40 then rolled = true break end -- retroceso: el juego te regreso de golpe
-                    prevD = d
-                    if phaseB then sentAfter += 1 end
-                    if phaseB and sentAfter >= spamCount then break end
                 end
                 -- confirmacion: sin tocar nada, el servidor ya tuvo tiempo de devolverte
                 setStatus(string.format("Intento %d | confirmando...", round), "run")
                 local tc = os.clock()
                 local stable = not rolled
-                while not rolled and os.clock() - tc < CF.confirmSecs do
+                local confirmFor = math.max(CF.confirmSecs, pingWin())
+                local flags0 = tonumber(pl:GetAttribute("AntiCheatFlags")) or 0
+                while not rolled and os.clock() - tc < confirmFor do
                     if cancel or not alive() then return end
                     RunService.Heartbeat:Wait()
                     local n, dd = near(dest)
                     if dd then lastDist = dd if dd < bestDist then bestDist = dd end end
                     if not n then stable = false break end
+                    if CF.useFlags and (tonumber(pl:GetAttribute("AntiCheatFlags")) or 0) > flags0 then stable = false break end
                 end
                 if UI.tpBlack then UI.tpBlack(false) end
                 if stable and near(dest) then
@@ -1683,6 +1705,7 @@ end
                 end
             end
         end)
+        restoreJump()
         if UI.tpBlack then UI.tpBlack(false) end
         local elapsed = os.clock() - runT0
         if not ok then setStatus("Error: " .. tostring(err), "bad")
@@ -1899,14 +1922,12 @@ end
             end)
             syncers[key] = function() tb.Text = tostring(CF[key]) end
         end
-        cfgSlider("Altura de la subida (studs)", "height", 10, 300)
-        cfgSlider("Velocidad de caida", "fallVel", 0, 200)
-        cfgSlider("Espera en el aire antes del spam (s)", "airWait", 0, 5)
+        cfgSlider("Fuerza del super salto", "jumpPower", 50, 5000)
+        cfgSlider("Esperar el anclaje, maximo (s)", "anchorWait", 1, 30)
         cfgSlider("Segundos entre TPs - personas", "intervalP", .02, 2)
         cfgSlider("Segundos entre TPs - lugares", "intervalL", .02, 2)
-        cfgSlider("TPs al llegar - personas", "countP", 1, 1000)
-        cfgSlider("TPs al llegar - lugares", "countL", 1, 1000)
-        cfgSlider("Maximo en el aire antes de contar (s)", "skyMax", .5, 10)
+        cfgSlider("TPs al detectar el anclaje - personas", "countP", 1, 1000)
+        cfgSlider("TPs al detectar el anclaje - lugares", "countL", 1, 1000)
         cfgSlider("Confirmar posicion durante (s)", "confirmSecs", .5, 8)
         cfgSlider("Espera tras moverse antes del siguiente TP (s)", "afterFree", 0, 5)
         cfgSlider("Intentos maximos (0 = hasta lograr)", "maxRounds", 0, 999)
@@ -1916,7 +1937,7 @@ end
         cfgSlider("Umbral de movimiento (sin calibrar)", "freeMove", .5, 10)
         local r2 = rows(p)
         r2.LayoutOrder = 3
-        swSet.blackTP = switchRow(r2, "Pantalla negra mientras estas en el aire", "Se quita al confirmar, cancelar o morir", CF.blackTP, function(v) CF.blackTP = v queueSave() end)
+        swSet.blackTP = switchRow(r2, "Pantalla negra durante el salto", "Se quita al confirmar, cancelar o morir", CF.blackTP, function(v) CF.blackTP = v queueSave() end)
         swSet.telemetry = switchRow(r2, "Mostrar telemetria de distancia", nil, CF.telemetry, function(v) CF.telemetry = v drawTele() queueSave() end)
         local act = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=4},p)
         new("UIGridLayout",{CellSize=UDim2.new(.5,-3,0,30),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},act)
@@ -2629,94 +2650,43 @@ end)()
         busy = false
     end
 
-    -- ===== Ventana =====
-    local win = makeWindow("caos", "CAOS KIT", 340, 520)
+    -- ===== Ventana: panel de carros (proximidad) =====
+    local win = makeWindow("carros", "CARROS", 330, 420)
     local body = win.body
-    local stopB = Button(win.right, "STOP", {size = UDim2.fromOffset(56,26)}, function()
-        cancelSeq = true
-        log("STOP solicitado")
-    end)
-    stopB.LayoutOrder = 1
-
-    local pRob, pCar
-    local cTab = "rob"
-    local refreshSteal
-    local function showC(id)
-        cTab = id
-        pRob.Visible = id == "rob"
-        pCar.Visible = id == "car"
-        if id == "rob" then refreshSteal() end
+    if type(CFG.car) ~= "table" then CFG.car = {} end
+    local CC = CFG.car
+    if type(CC.keys) ~= "table" then CC.keys = {} end
+    if type(CC.prox) ~= "boolean" then CC.prox = true end
+    local DIG = {["0"]="Zero",["1"]="One",["2"]="Two",["3"]="Three",["4"]="Four",["5"]="Five",["6"]="Six",["7"]="Seven",["8"]="Eight",["9"]="Nine"}
+    local function keyName(k) -- una letra o numero escrito por el usuario -> nombre de Enum.KeyCode
+        k = tostring(k or ""):gsub("%s", ""):upper()
+        if #k ~= 1 then return nil end
+        return DIG[k] or k
     end
-    do
-        local host = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
-        Segmented(host,{{"rob","Robar"},{"car","Carro"}},"rob",function(id) showC(id) end)
-    end
-    local function mkPage(vis)
-        local p = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,Visible=vis,LayoutOrder=ord(body)},body)
-        list(p,{Padding=UDim.new(0,8)})
-        return p
-    end
-    pRob, pCar = mkPage(true), mkPage(false)
-    local stealList
-    do
-        label(pRob,"Carros sin conductor",11,F.bold,.2,{LayoutOrder=1})
-        stealList = new("ScrollingFrame",{BackgroundColor3=black,BackgroundTransparency=.72,BorderSizePixel=0,Size=UDim2.new(1,0,0,160),ScrollBarThickness=4,ScrollBarImageColor3=white,ScrollBarImageTransparency=.5,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new(),ScrollingDirection=Enum.ScrollingDirection.Y,LayoutOrder=2},pRob)
-        corner(stealList,8)
-        pad(stealList,4,4,4,4)
-        list(stealList,{Padding=UDim.new(0,3)})
-        Button(pRob,"ROBAR EL ELEGIDO",{prim=true,size=UDim2.new(1,0,0,34)},function() task.spawn(robCar, stealSel) end).LayoutOrder = 3
-        label(pRob,"Filtra solo carros con la silla de manejo vacia.",11,F.reg,.28,{LayoutOrder=4})
-    end
-    do
-        Button(pCar,"DANO EN ZONA",{prim=true,size=UDim2.new(1,0,0,34)},function() task.spawn(damageCar) end).LayoutOrder = 1
-        label(pCar,"Lleva el carro a la zona de trabajo, lo endereza y lo daña hasta el " .. K.firePercent .. "%. Usa el Machete si lo tienes; si no, choque.",11,F.reg,.28,{LayoutOrder=2})
-        Button(pCar,"ESCAPE CERRADO",{size=UDim2.new(1,0,0,32)},function() task.spawn(escape) end).LayoutOrder = 3
-        label(pCar,"Prueba los 3 carros mas cercanos que tengan a alguien sentado o esten libres.",11,F.reg,.28,{LayoutOrder=4})
-        Button(pCar,"CAR SPEED (HUB)",{size=UDim2.new(1,0,0,32)},function()
-            log("cargando car hub...")
-            local ok, err = pcall(function()
-                loadstring(game:HttpGet("https://scriptblox.com/raw/Universal-Script-Universal-car-hub-v610-238010"))()
-            end)
-            log(ok and "car hub cargado" or ("car hub fallo: " .. tostring(err)))
-        end).LayoutOrder = 5
-    end
-    local proxEnabled = true
+    local proxEnabled = CC.prox
     local r = rows(body)
-    switchRow(r,"Panel de proximidad","Subir / viajero / bloquear / guardar junto a un carro",true,function(v) proxEnabled = v end)
-    local rr = makeWideRow(r, "Distancia maxima para buscar carro (DANO)", nil, 32)
-    Slider(rr, 50, 2000, 50, K.scanRange, function(v) return string.format("%.0f", v) end, function(v) K.scanRange = v end)
-    logf = makeLog(body)
-
-    refreshSteal = function()
-        for _, ch in ipairs(stealList:GetChildren()) do
-            if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
-        end
-        local _, _, hrp = getChar()
-        local rws = {}
-        if hrp then
-            for _, c in ipairs(listCars()) do
-                local rt = carRoot(c)
-                if rt and noDriver(c) then
-                    local d = (rt.Position - hrp.Position).Magnitude
-                    if d <= K.stealRadius then rws[#rws+1] = { car = c, d = d } end
-                end
-            end
-            table.sort(rws, function(a, b) return a.d < b.d end)
-        end
-        if #rws == 0 then label(stealList,"Sin carros libres en " .. K.stealRadius .. " studs",11,F.reg,.28,{LayoutOrder=1}) end
-        for i = 1, math.min(#rws, 30) do
-            local e = rws[i]
-            local isSel = stealSel == e.car
-            local b = new("TextButton",{Size=UDim2.new(1,-6,0,26),BackgroundColor3=isSel and Color3.fromRGB(255,132,40) or white,BackgroundTransparency=isSel and .1 or .9,Text=string.format("%s  ·  %.0f%s", e.car.Name, e.d, hasPassenger(e.car) and " · pas" or ""),TextColor3=isSel and black or white,TextSize=11,Font=F.reg,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,AutoButtonColor=false,LayoutOrder=i},stealList)
-            corner(b,6)
-            pad(b,8,0)
-            b.Activated:Connect(function()
-                stealSel = e.car
-                refreshSteal()
-                log("elegido " .. e.car.Name)
-            end)
-        end
+    switchRow(r,"Panel de proximidad","Subir / viajero / bloquear / guardar junto a un carro",CC.prox,function(v) proxEnabled = v CC.prox = v saveCfg() end)
+    label(body,"Teclas (PC): escribe una letra o numero. Vacio = sin tecla.",11,F.reg,.28,{LayoutOrder=ord(body)})
+    local rk = rows(body)
+    for _, nm in ipairs({"SUBIR","VIAJERO","BLOQUEAR","GUARDAR"}) do
+        local kc = makeWideRow(rk, "Tecla " .. nm, nil)
+        local tb = new("TextBox",{Size=UDim2.fromOffset(44,26),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=tostring(CC.keys[nm] or ""),PlaceholderText="-",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=13,Font=F.bold,ClearTextOnFocus=false,MaxVisibleGraphemes=1},kc)
+        corner(tb,8)
+        tb.FocusLost:Connect(function()
+            local k = keyName(tb.Text)
+            CC.keys[nm] = k and tb.Text:upper():gsub("%s","") or ""
+            tb.Text = CC.keys[nm]
+            saveCfg()
+        end)
     end
+    Button(body,"CAR SPEED (HUB)",{size=UDim2.new(1,0,0,32)},function()
+        log("cargando car hub...")
+        local ok, err = pcall(function()
+            loadstring(game:HttpGet("https://scriptblox.com/raw/Universal-Script-Universal-car-hub-v610-238010"))()
+        end)
+        log(ok and "car hub cargado" or ("car hub fallo: " .. tostring(err)))
+    end).LayoutOrder = ord(body)
+    logf = makeLog(body)
 
     -- ===== Panel de proximidad =====
     local vpS = gui.AbsoluteSize / uiScale.Scale
@@ -2744,11 +2714,11 @@ end)()
     end)
     local pcKeys = UIS.KeyboardEnabled
     local keyActs = {}
-    local function hint(name) return pcKeys and (" [" .. K.proxKeys[name].Name .. "]") or "" end
+    local function hint(name) local k = CC.keys[name] return (pcKeys and k and k ~= "") and (" [" .. k .. "]") or "" end
     local function pbtn(txt, order, prim, fn)
         local b, l = Button(grid, txt .. hint(txt), {prim = prim, size = UDim2.new(.5,-3,0,30)}, fn)
         b.LayoutOrder = order
-        keyActs[K.proxKeys[txt].Name] = fn
+        keyActs[txt] = fn
         return l
     end
     pbtn("SUBIR", 1, true, function()
@@ -2776,8 +2746,10 @@ end)()
 
     bind(UIS.InputBegan, function(io, gp)
         if gp or not alive() or not prox.isOpen() or UIS:GetFocusedTextBox() then return end
-        local fn = keyActs[io.KeyCode.Name]
-        if fn then fn() end
+        for nm, fn in pairs(keyActs) do
+            local kn = keyName(CC.keys[nm])
+            if kn and io.KeyCode.Name == kn then fn() return end
+        end
     end)
 
     local accP, accC = 0, 0
@@ -2804,13 +2776,6 @@ end)()
                 if show then prox.open() else prox.close() end
             end
         end
-        if win.isOpen() then
-            accC += dt
-            if accC >= K.carPickRefresh then
-                accC = 0
-                if cTab == "rob" then refreshSteal() end
-            end
-        end
     end)
 
     local function hookChar(char)
@@ -2830,10 +2795,9 @@ end)()
     bind(pl.CharacterAdded, hookChar)
     if pl.Character then task.spawn(hookChar, pl.Character) end
 
-    win.onOpen = function() refreshSteal() end
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
     PIA.registerModule{
-        id = "caos", group = "Carros", title = "Caos kit", desc = "Robar carros, dano a carros, escape y panel de proximidad",
+        id = "carros", group = "Carros", title = "Panel de carros", desc = "Panel junto a un carro, teclas propias y car hub",
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         destroy = function() cancelSeq = true setHighlight(nil) end,
@@ -2878,10 +2842,21 @@ end)()
     end
 
     -- ---- Impresoras ----
+    -- Lugares propios del usuario (guardados por cuenta de archivo de config); si se usa uno, reemplaza a los 4 campos
+    if type(CFG.farm) ~= "table" then CFG.farm = {} end
+    local FM = CFG.farm
+    if type(FM.custom) ~= "table" then FM.custom = {} end
+    if type(FM.use) ~= "boolean" then FM.use = false end
+    if type(FM.sel) ~= "number" then FM.sel = 0 end
+    local function spots()
+        local e = FM.use and FM.custom[FM.sel]
+        if e and tonumber(e.x) and tonumber(e.y) and tonumber(e.z) then return { Vector3.new(e.x, e.y, e.z) } end
+        return K.farmSpots
+    end
     local unlocked = setmetatable({}, {__mode = "k"})
     local curSpot = 1
     local function spotOccupied(i)
-        local pos = K.farmSpots[i]
+        local pos = spots()[i] or spots()[1]
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= pl then
                 local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
@@ -2891,8 +2866,9 @@ end)()
         return false
     end
     local function chooseSpot()
+        if curSpot > #spots() then curSpot = 1 end
         if not spotOccupied(curSpot) then return curSpot end
-        for i = 1, #K.farmSpots do
+        for i = 1, #spots() do
             if i ~= curSpot and not spotOccupied(i) then
                 log("Campo ocupado, cambio al campo " .. i)
                 curSpot = i
@@ -2906,7 +2882,7 @@ end)()
         local out = {}
         if not laptops then return out end
         local target = pl.Name .. "'s Money Printer"
-        local spot = K.farmSpots[curSpot]
+        local spot = spots()[curSpot] or spots()[1]
         for _, o in ipairs(laptops:GetChildren()) do
             if o.Name == target then
                 local pp = o:IsA("Model") and o:GetPivot().Position or (o:IsA("BasePart") and o.Position)
@@ -3038,7 +3014,7 @@ end)()
         if not (h and hrp) or h.Health <= 0 then return false end
         local api = PIA.tp
         if not api then log("modulo TP no cargado") return false end
-        local target = K.farmSpots[chooseSpot()]
+        local target = spots()[chooseSpot()]
         if (hrp.Position - target).Magnitude <= api.cfg.successDist * 1.5 then return true end
         log("TP al campo " .. curSpot)
         if api.runTP(function() return target end, "farm", function() return not autoP end) then
@@ -3087,13 +3063,20 @@ end)()
     end)
 
     -- ---- Ventana ----
-    local win = makeWindow("farm", "AUTOFARM", 340, 540)
+    local win = makeWindow("farm", "AUTOFARM", 340, 700)
     local body = win.body
     local r1 = rows(body)
-    local sw1
+    local sw1, useSw
+    local startedAt = nil
     local function setAuto(v)
+        if v and FM.use and not FM.custom[FM.sel] then
+            FM.use = false
+            if useSw then useSw.set(false) end
+            toast("Sin lugar elegido: uso los campos de siempre")
+        end
         autoP = v giveUp = 0
         if v then
+            startedAt = os.clock()
             for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end -- las que ya existen se asumen desbloqueadas: no se les manda F
             startTrack()
         elseif PIA.tp and PIA.tp.cancel then
@@ -3109,6 +3092,65 @@ end)()
         CFG.ex.afk = v
         saveCfg()
     end)
+    do
+        local c = card(body, "a")
+        label(c, "Mi lugar de farm", 13, F.bold, 0, {LayoutOrder = 1})
+        label(c, "Guarda donde estas parado y elige cual usar. Con el interruptor activo, el autofarm va ahi en vez de los campos de siempre.", 11, F.reg, .2, {LayoutOrder = 2})
+        local rr = rows(c)
+        rr.LayoutOrder = 3
+        useSw = switchRow(rr, "Usar mi lugar elegido", nil, FM.use, function(v)
+            if v and not FM.custom[FM.sel] then
+                useSw.set(false)
+                toast("Primero guarda y elige un lugar")
+                return
+            end
+            FM.use = v curSpot = 1 saveCfg()
+        end)
+        local nameBox = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text="",PlaceholderText="Nombre del lugar...",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=4},c)
+        corner(nameBox,8)
+        pad(nameBox,8,0)
+        local listBox = new("ScrollingFrame",{BackgroundColor3=black,BackgroundTransparency=.72,BorderSizePixel=0,Size=UDim2.new(1,0,0,110),ScrollBarThickness=4,ScrollBarImageColor3=white,ScrollBarImageTransparency=.5,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new(),ScrollingDirection=Enum.ScrollingDirection.Y,LayoutOrder=6},c)
+        corner(listBox,8)
+        pad(listBox,4,4,4,4)
+        list(listBox,{Padding=UDim.new(0,3)})
+        local function refreshList()
+            for _, ch in ipairs(listBox:GetChildren()) do
+                if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
+            end
+            if #FM.custom == 0 then label(listBox, "Sin lugares guardados", 11, F.reg, .28, {LayoutOrder = 1}) end
+            for i, e in ipairs(FM.custom) do
+                local isSel = FM.sel == i
+                local b = new("TextButton",{Size=UDim2.new(1,-6,0,26),BackgroundColor3=isSel and Color3.fromRGB(255,132,40) or white,BackgroundTransparency=isSel and .1 or .9,Text=tostring(e.n),TextColor3=isSel and black or white,TextSize=11,Font=F.reg,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,AutoButtonColor=false,LayoutOrder=i},listBox)
+                corner(b,6)
+                pad(b,8,0)
+                b.Activated:Connect(function() FM.sel = i curSpot = 1 saveCfg() refreshList() end)
+            end
+        end
+        local gb = Button(c, "GUARDAR AQUI", {prim = true, size = UDim2.new(1,0,0,30)}, function()
+            local _, h, hrp = getChar()
+            if not (h and hrp) or h.Health <= 0 then return end
+            local nm = nameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+            if nm == "" then nm = "Lugar " .. (#FM.custom + 1) end
+            FM.custom[#FM.custom + 1] = { n = nm, x = hrp.Position.X, y = hrp.Position.Y, z = hrp.Position.Z }
+            FM.sel = #FM.custom
+            nameBox.Text = ""
+            saveCfg()
+            refreshList()
+        end)
+        gb.LayoutOrder = 5
+        local db = Button(c, "BORRAR EL ELEGIDO", {size = UDim2.new(1,0,0,28)}, function()
+            if FM.custom[FM.sel] then
+                table.remove(FM.custom, FM.sel)
+                FM.sel = math.min(FM.sel, #FM.custom)
+                if #FM.custom == 0 then FM.use = false if useSw then useSw.set(false) end end
+                curSpot = 1
+                saveCfg()
+                refreshList()
+            end
+        end)
+        db.LayoutOrder = 7
+        refreshList()
+    end
     local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
     new("UIGridLayout",{CellSize=UDim2.new(1/3,-4,0,32),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},grid)
     Button(grid,"COMPRAR 1",{prim=true,size=UDim2.new(1/3,-4,0,32)},function() task.spawn(buyOne, true) end).LayoutOrder = 1
@@ -3125,6 +3167,7 @@ end)()
         local l2 = label(c, "Ahora: --", 12, F.reg, .1, {LayoutOrder = 3})
         local l3 = label(c, "Ganado: --", 14, F.bold, 0, {LayoutOrder = 4})
         local l4 = label(c, "Gastado: --", 12, F.reg, .1, {LayoutOrder = 5})
+        local l5 = label(c, "Activo: --", 12, F.reg, .1, {LayoutOrder = 6})
         task.spawn(function()
             while alive() do
                 task.wait(.5)
@@ -3134,6 +3177,12 @@ end)()
                     l2.Text = "Ahora: " .. fmt(now)
                     l3.Text = "Ganado: " .. (startMoney and fmt(earned) or "--")
                     l4.Text = "Gastado: " .. (startMoney and fmt(spent) or "--")
+                    if startedAt and autoP then
+                        local el = math.floor(os.clock() - startedAt)
+                        l5.Text = string.format("Activo: %02d:%02d:%02d", el // 3600, el % 3600 // 60, el % 60)
+                    elseif not autoP then
+                        l5.Text = l5.Text:gsub("^Activo:", "Ultima vez:")
+                    end
                 end
             end
         end)
@@ -3174,8 +3223,8 @@ end)()
     local TUNE = { recover_timeout = 25, dwell = .12, pick_wait = .08, cluster_r = 8 } -- uncalibrated
 
     local DEFAULTS = {
-        enabled = false, autoDrop = true, hpPct = 15, resetOnLow = true, resetDelay = .2,
-        resetRetry = .5, resetTries = 8, resetOnDeath = true, autoRecover = true, myRank = -1,
+        enabled = false, autoDrop = true, hpPct = 15, resetOnLow = true, resetDelay = .05,
+        resetRetry = .2, resetTries = 8, resetOnDeath = true, autoRecover = true, myRank = -1,
         innocent = false, innocentPct = 50, keepTeam = true,
     }
     if type(CFG.dr) ~= "table" then CFG.dr = {} end
@@ -3185,6 +3234,8 @@ end)()
         DR[k] = (got ~= nil and type(got) == type(v)) and got or v
     end
     CFG.dr = DR
+    if DR.resetDelay >= .2 then DR.resetDelay = .05 end -- valores viejos mas lentos
+    if DR.resetRetry >= .5 then DR.resetRetry = .2 end
 
     local logf = nil
     local function log(...) if logf then logf(...) end end
@@ -3440,11 +3491,15 @@ end)()
         if until_ and os.clock() < until_ then return true end
         return false
     end
+    local prevTeam, wantTeam
+    local returning = false
     local function candidates()
         local caps, cur, out = readCaps(), currentTeam(), {}
         for name, c in pairs(caps) do
             local rankOk = DR.myRank < 0 or RANK_REQ[name] == nil or RANK_REQ[name] <= DR.myRank
-            if name ~= cur and c.max and c.count < c.max and rankOk and not teamBlocked(name) then
+            local nn = norm(name)
+            local same = (cur and nn == norm(cur)) or (prevTeam and nn == norm(prevTeam))
+            if not same and c.max and c.count < c.max and rankOk and not teamBlocked(name) then
                 out[#out+1] = { name = name, free = c.max - c.count }
             end
         end
@@ -3457,7 +3512,6 @@ end)()
         return names
     end
 
-    local prevTeam, wantTeam = nil, nil
     local resetBusy = false
     -- Fires SetTeam at a non-full team every resetRetry seconds until the character is replaced.
     local function requestReset(reason)
@@ -3479,7 +3533,7 @@ end)()
             fires[team] = (fires[team] or 0) + 1
             if fires[team] >= 2 then badTeams[team] = os.clock() + 180 end
             log(string.format("Reset (%s) try %d/%d -> SetTeam(%s)", reason, tries, DR.resetTries, team))
-            waitUntil(function() return replaced end, DR.resetRetry, .05)
+            waitUntil(function() return replaced end, DR.resetRetry, .02)
         end
         conn:Disconnect()
         resetBusy = false
@@ -3491,7 +3545,7 @@ end)()
         while alive() do
             local ch = pl.Character
             local h = ch and ch:FindFirstChildOfClass("Humanoid")
-            if h and h.Health > 0 and not wantTeam then
+            if h and h.Health > 0 and not wantTeam and not returning then
                 local t = currentTeam()
                 if t and t ~= "nil" and t ~= "" then prevTeam = t end
             end
@@ -3501,8 +3555,11 @@ end)()
     -- Volver a TU equipo: el cupo se libero cuando saliste (y si es de pase, ya es tuyo). Solo se descarta si se sabe que esta lleno.
     local function canReturn(name)
         local c = readCaps()[name]
-        if c and c.max and c.count >= c.max then return false end
-        return true
+        if not (c and c.max) then return true end
+        local cnt = c.count
+        local cur = currentTeam()
+        if cur and norm(cur) == norm(name) then cnt = cnt - 1 end -- el conteo te incluye a ti
+        return cnt < c.max
     end
     -- Salir del menu: SwitchPage("HUD") devuelve la camara (fix aportado por el usuario)
     local function exitMenu()
@@ -3511,7 +3568,7 @@ end)()
             local handler = require(ui:WaitForChild("UIHandler"))
             local deadline = os.clock() + 8
             while os.clock() < deadline do
-                task.wait(.2)
+                task.wait(.08)
                 local h = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
                 if pl:GetAttribute("Loaded") == true and h and h.Health > 0 then
                     handler.SwitchPage("HUD")
@@ -3529,12 +3586,18 @@ end)()
         wantTeam = nil
         if DR.keepTeam and want and SetTeam then
             log("Volver a equipo: quiero=" .. tostring(want) .. " actual=" .. currentTeam() .. " lugar=" .. tostring(canReturn(want)))
-            for i = 1, 2 do
-                if currentTeam() == want or not canReturn(want) then break end
-                pcall(function() SetTeam:FireServer(want) end)
-                waitUntil(function() return currentTeam() == want end, 1.2, .05)
-                log("Volver a equipo intento " .. i .. " -> " .. currentTeam())
-            end
+            -- el juego tiene espera entre cambios de equipo ("Wait a moment..."): se reintenta rapido sin frenar el spawn
+            returning = true
+            task.spawn(function()
+                local t0 = os.clock()
+                while alive() and os.clock() - t0 < 10 do
+                    if currentTeam() == want or not canReturn(want) then break end
+                    pcall(function() SetTeam:FireServer(want) end)
+                    waitUntil(function() return currentTeam() == want end, .3, .02)
+                end
+                log("Volver a equipo -> " .. currentTeam())
+                returning = false
+            end)
         end
         if OnSpawn then pcall(function() OnSpawn:FireServer(GAME.spawn_key) end) end
         task.spawn(exitMenu)
@@ -3613,7 +3676,7 @@ end)()
             if isDroppableTool(t) then
                 lastStoredAttemptName = t.Name
                 pcall(function() Store:FireServer(t) end)
-                task.wait(.06)
+                task.wait(.03)
             end
         end
     end
@@ -3743,7 +3806,7 @@ end)()
                 task.spawn(dropFast, "died")
             end
             if DR.resetOnLow then
-                task.delay(.15, function() if alive() then requestReset("died") end end)
+                task.delay(.02, function() if alive() then requestReset("died") end end)
             end
         end)
         log("hookChar " .. ch.Name .. " max=" .. math.floor(maxH))
@@ -3793,7 +3856,7 @@ end)()
     slider(r2, "Vida para activarse (%)", "hpPct", 1, 60, 1, "%d%%")
     slider(r2, "Inocente: guardar todo a (%)", "innocentPct", 5, 95, 5, "%d%%")
     slider(r2, "Espera antes del reset (s)", "resetDelay", 0, 1.5, .05, "%.2f")
-    slider(r2, "Reintentar reset cada (s)", "resetRetry", .2, 2, .1, "%.1f")
+    slider(r2, "Reintentar reset cada (s)", "resetRetry", .1, 2, .05, "%.2f")
     slider(r2, "Intentos de reset", "resetTries", 1, 20, 1, "%d")
     slider(r2, "Tu rango (-1 = no se)", "myRank", -1, 10, 1, "%d")
     local grid = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,LayoutOrder=ord(body)},body)
@@ -3819,7 +3882,7 @@ end)()
     local function alive() return genv.PIA == PIA end
     local RS = game:GetService("ReplicatedStorage")
     local KEY_HASH = 3245259103 -- hash de la clave (no se guarda en claro)
-    local DEFAULTS = { afk = false, post = true, key = "", text = "😈😈😈" }
+    local DEFAULTS = { afk = false, post = true, key = "", text = "😈😈😈", sig = true, custom = false, ctext = "" }
     if type(CFG.ex) ~= "table" then CFG.ex = {} end
     local EX = {}
     for k, v in pairs(DEFAULTS) do
@@ -3838,14 +3901,25 @@ end)()
         end)
     end)
 
+    local SIGNATURE = {"I always come back", "I'm here", "Second round?", "Let's begin", "I can't die. I think so.", "MR...?", "😈😈😈"}
+    -- Mensaje a enviar: Signature (al azar) o personalizado; personalizado vacio = no envia nada
+    local function pick()
+        if EX.custom then
+            local t = tostring(EX.ctext or "")
+            return t:gsub("%s", "") ~= "" and t or nil
+        end
+        return SIGNATURE[math.random(#SIGNATURE)]
+    end
     local function post()
+        local msg = pick()
+        if not msg then return false end
         local ad = RS:FindFirstChild("Adverts")
         local rm = ad and ad:FindFirstChild("Remotes")
         local rq = rm and rm:FindFirstChild("Request")
         if not rq then return false end
-        return (pcall(function() return rq:InvokeServer("Post", EX.text ~= "" and EX.text or "😈😈😈") end))
+        return (pcall(function() return rq:InvokeServer("Post", msg) end))
     end
-    if EX.post then task.spawn(function() task.wait(3) if alive() then post() end end) end
+    if EX.post and EX.sig then task.spawn(function() task.wait(3) if alive() then post() end end) end
 
     -- Clave de logs
     local statusLbl
@@ -3874,12 +3948,24 @@ end)()
     local win = makeWindow("extras", "EXTRAS", 330, 380)
     local body = win.body
     local r = rows(body)
-    switchRow(r, "Publicar al cargar", "Pone un mensaje en la app de anuncios al ejecutar", EX.post, function(v) EX.post = v saveCfg() end)
-    label(body, "Mensaje al cargar", 12, F.bold, 0, {LayoutOrder = ord(body)})
-    local mb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=EX.text,PlaceholderText="Tu mensaje...",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(body)},body)
+    local mb, modeLbl, sendLbl
+    local function refreshMode()
+        if modeLbl then modeLbl.Text = EX.custom and "Mensaje personalizado" or "Signature (al azar)" end
+        if mb then mb.Visible = EX.custom end
+        if sendLbl then sendLbl.Text = EX.custom and "ENVIAR MI MENSAJE" or "ENVIAR SIGNATURE" end
+    end
+    switchRow(r, "Signature", "Mensaje automatico al cargar", EX.sig, function(v) EX.sig = v saveCfg() end)
+    local mr = makeWideRow(r, "Modo", nil)
+    modeLbl = label(mr, "", 12, F.reg, .1, {})
+    Button(mr, ">", {size = UDim2.new(0,34,0,26)}, function() EX.custom = not EX.custom saveCfg() refreshMode() end)
+    mb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=EX.ctext,PlaceholderText="Tu mensaje (vacio = no envia)",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(body)},body)
     corner(mb,8)
     pad(mb,8,0)
-    mb.FocusLost:Connect(function() EX.text = mb.Text saveCfg() end)
+    mb.FocusLost:Connect(function() EX.ctext = mb.Text saveCfg() end)
+    local sb, sl = Button(body, "ENVIAR SIGNATURE", {prim = true, size = UDim2.new(1,0,0,32)}, function() task.spawn(post) end)
+    sb.LayoutOrder = ord(body)
+    sendLbl = sl
+    refreshMode()
     label(body, "Clave (logs y ajustes tecnicos)", 12, F.bold, 0, {LayoutOrder = ord(body)})
     local tb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text="",PlaceholderText="Clave...",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(body)},body)
     corner(tb,8)
@@ -4083,13 +4169,16 @@ end)()
 
     -- Valores del script del usuario: Begin con Arrest:FireServer(p,"Begin"), Final con FireServer(p,nil,nil), buscado = Stats.Wanted.Value == true
     local MIN_HOLD = .89 -- minimo que el usuario ya probo (por debajo no se manda Final)
-    local DEFAULTS = { enabled = false, manual = false, key = "J", range = 50, hold = .92, dist = 6, confirm = .15 }
+    local DEFAULTS = { enabled = false, manual = false, key = "", range = 50, hold = .92, dist = 6, confirm = .15, tp = true }
     if type(CFG.ar) ~= "table" then CFG.ar = {} end
     local AR = {}
     for k, v in pairs(DEFAULTS) do
         local got = CFG.ar[k]
         AR[k] = (got ~= nil and type(got) == type(v)) and got or v
     end
+    local TP_MAX = 40 -- el TP solo se usa si el buscado esta a 40 studs o menos
+    local ARREST_R = 9.8 -- radio del circulo de arresto (diametro 19.7)
+    AR.dist = math.min(AR.dist, ARREST_R)
     CFG.ar = AR
     local ARM_TIMEOUT = 6 -- sin calibrar: si el Final no sale en este tiempo, se suelta al objetivo y se reintenta
 
@@ -4145,6 +4234,24 @@ end)()
         return hit == nil or not hit.Instance.CanCollide
     end
 
+    -- Al menos una parte del buscado a la vista (sin pared de por medio)
+    local function exposed(char)
+        local mc = pl.Character
+        local me = mc and mc:FindFirstChild("HumanoidRootPart")
+        if not (char and me) then return false end
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = {mc}
+        local origin = me.Position + Vector3.new(0, 1.5, 0)
+        for _, part in ipairs(char:GetChildren()) do
+            if part:IsA("BasePart") and part.Transparency < 1 then
+                local hit = workspace:Raycast(origin, part.Position - origin, rp)
+                if hit == nil or hit.Instance:IsDescendantOf(char) then return true end
+            end
+        end
+        return false
+    end
+
     task.spawn(function()
         while alive() do
             task.wait(.05)
@@ -4175,21 +4282,13 @@ end)()
                     if d > AR.range * 1.5 or el > ARM_TIMEOUT then
                         disarm(3)
                     else
-                        if d > AR.dist then
-                            if openAir(tr) then
-                                -- aire libre: TP directo al lado del buscado (sin subida)
-                                if os.clock() - lastTP >= .25 then
-                                    lastTP = os.clock()
-                                    me.CFrame = CFrame.new(tr.Position + tr.CFrame.RightVector * 3 + Vector3.new(0, 1, 0))
-                                    me.AssemblyLinearVelocity = Vector3.zero
-                                end
-                            else
-                                hum:MoveTo(tr.Position) -- encerrado: se camina
-                            end
-                        else
-                            hum:Move(Vector3.zero, false)
+                        if d > AR.dist and AR.tp and d <= TP_MAX and openAir(tr) and os.clock() - lastTP >= .25 then
+                            -- solo TP, y solo si no esta encerrado (sin techo); sin caminar
+                            lastTP = os.clock()
+                            me.CFrame = CFrame.new(tr.Position + tr.CFrame.RightVector * 3 + Vector3.new(0, 1, 0))
+                            me.AssemblyLinearVelocity = Vector3.zero
                         end
-                        local ready = d <= AR.dist and el >= math.max(AR.hold, MIN_HOLD)
+                        local ready = d <= math.min(AR.dist, ARREST_R) and exposed(target.Character) and el >= math.max(AR.hold, MIN_HOLD)
                         if ready then
                             if not confirmStart then confirmStart = os.clock() end
                             if os.clock() - confirmStart >= AR.confirm then
@@ -4210,29 +4309,48 @@ end)()
     do
         local c = card(body, "a")
         label(c, "Como funciona", 13, F.bold, 0, {LayoutOrder = 1})
-        label(c, "Si hay alguien buscado cerca, se equipan las esposas, empieza el arresto, te lleva a su lado (TP directo si esta al aire libre, caminando si esta encerrado) y lo termina solo. Solo actua sobre buscados. Con Manual, lo haces tu con un boton o una tecla.", 11, F.reg, .2, {LayoutOrder = 2})
+        label(c, "Si hay alguien buscado cerca, se equipan las esposas, empieza el arresto, puede teletransportarte a su lado (hasta 40 studs, nunca si esta encerrado) y lo termina solo. Solo actua sobre buscados. Con Manual, lo haces tu con un boton o una tecla.", 11, F.reg, .2, {LayoutOrder = 2})
     end
     local function save() saveCfg() end
     local r1 = rows(body)
+    local manualSw
     local mainSw = switchRow(r1, "Auto arresto", "Arresta buscados dentro del rango", AR.enabled, function(v)
         AR.enabled = v
+        if v and AR.manual then AR.manual = false if manualSw then manualSw.set(false) end end
         if not v then disarm() end
         save()
         if PIA.syncModule then PIA.syncModule("arrest") end
     end)
     local proxBtn
-    switchRow(r1, "Manual", "Aparece un boton cuando hay un buscado cerca (celular) o usas una tecla (PC)", AR.manual, function(v) AR.manual = v save() end)
-    local ck = makeWideRow(r1, "Tecla (PC)", nil)
-    Segmented(ck, {{"J", "J"}, {"K", "K"}, {"G", "G"}, {"H", "H"}}, AR.key, function(id) AR.key = id save() end)
+    manualSw = switchRow(r1, "Manual", "Boton cuando hay un buscado cerca (celular) o tecla (PC); no va junto con el auto", AR.manual, function(v)
+        AR.manual = v
+        if v and AR.enabled then AR.enabled = false disarm() mainSw.set(false) if PIA.syncModule then PIA.syncModule("arrest") end end
+        save()
+    end)
+    switchRow(r1, "Teletransporte al buscado", "Solo a 40 studs o menos y nunca si esta encerrado", AR.tp, function(v) AR.tp = v save() end)
+    local DIG = {["0"]="Zero",["1"]="One",["2"]="Two",["3"]="Three",["4"]="Four",["5"]="Five",["6"]="Six",["7"]="Seven",["8"]="Eight",["9"]="Nine"}
+    local function keyName(k)
+        k = tostring(k or ""):gsub("%s", ""):upper()
+        if #k ~= 1 then return nil end
+        return DIG[k] or k
+    end
+    local ck = makeWideRow(r1, "Tecla manual (PC): una letra o numero", nil)
+    local ktb = new("TextBox",{Size=UDim2.fromOffset(44,26),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=AR.key,PlaceholderText="-",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=13,Font=F.bold,ClearTextOnFocus=false,MaxVisibleGraphemes=1},ck)
+    corner(ktb,8)
+    ktb.FocusLost:Connect(function()
+        AR.key = keyName(ktb.Text) and ktb.Text:upper():gsub("%s","") or ""
+        ktb.Text = AR.key
+        save()
+    end)
     local r2 = rows(body)
     local function slider(par, text, key, min, max, step, fmt)
         local c = makeWideRow(par, text, nil, 32)
         Slider(c, min, max, step, AR[key], function(v) return string.format(fmt, v) end, function(v) AR[key] = math.floor(v * 1000 + .5) / 1000 end, save)
     end
-    slider(r2, "Rango de deteccion (studs)", "range", 10, 100, 5, "%d")
+    slider(r2, "Rango de deteccion, auto y manual (studs)", "range", 10, 100, 5, "%d")
     local tech = rows(body)
     slider(tech, "Tiempo de arresto (s)", "hold", MIN_HOLD, 1.8, .01, "%.2f")
-    slider(tech, "Distancia para terminar", "dist", 2, 14, 1, "%d")
+    slider(tech, "Distancia para terminar (max 9.8)", "dist", 2, ARREST_R, .1, "%.1f")
     slider(tech, "Confirmacion (s)", "confirm", 0, 1, .05, "%.2f")
     local note = label(body, "Tiempo, distancia y confirmacion se desbloquean con la clave (ventana Extras).", 11, F.reg, .28, {LayoutOrder = ord(body)})
     local function gate(on) tech.Visible = on note.Visible = not on end
@@ -4249,14 +4367,15 @@ end)()
     proxBtn.MouseButton1Click:Connect(manualStart)
     bind(UIS.InputBegan, function(io, gp)
         if gp or not alive() or not AR.manual or UIS:GetFocusedTextBox() then return end
-        if io.KeyCode == Enum.KeyCode[AR.key] then manualStart() end
+        local kn = keyName(AR.key)
+        if kn and io.KeyCode.Name == kn then manualStart() end
     end)
     task.spawn(function()
         while alive() do
             local p = (AR.manual and not armed and not AR.enabled) and nearestWanted() or nil
             proxBtn.Visible = p ~= nil
             if p then
-                pbl.Text = "ARRESTAR " .. p.Name .. (UIS.KeyboardEnabled and (" [" .. AR.key .. "]") or "")
+                pbl.Text = "ARRESTAR " .. p.Name .. ((UIS.KeyboardEnabled and AR.key ~= "") and (" [" .. AR.key .. "]") or "")
             end
             task.wait(.2)
         end
@@ -4268,7 +4387,7 @@ end)()
         set = function(on) if on then win.open() else win.close() end end,
         isOpen = win.isOpen,
         get = function() return AR.enabled end,
-        enable = function(v) AR.enabled = v if not v then disarm() end saveCfg() mainSw.set(v) end,
+        enable = function(v) AR.enabled = v if v and AR.manual then AR.manual = false if manualSw then manualSw.set(false) end end if not v then disarm() end saveCfg() mainSw.set(v) end,
         destroy = function() AR.enabled = false pcall(function() proxBtn:Destroy() end) disarm() end,
     }
 end)()
@@ -4401,6 +4520,116 @@ end)()
     }
 end)()
 
+-- ===== Modulo AUTO ELFOS: recorre 20 puntos con el TP de PIA, con espera entre cada uno =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local SPOTS = {
+        Vector3.new(-64.9, 14.5, -63.6), Vector3.new(2288.2, 19.0, 1904.7), Vector3.new(-365.9, 26.0, 2204.9),
+        Vector3.new(1979.6, 50.0, -977.1), Vector3.new(898.9, 24.2, 1485.4), Vector3.new(-1479.7, 70.0, -369.8),
+        Vector3.new(2231.5, 42.6, 495.1), Vector3.new(-1171.7, 95.3, 829.5), Vector3.new(-196.5, 56.2, -979.1),
+        Vector3.new(694.2, 153.9, 613.3), Vector3.new(767.8, 22.1, -360.2), Vector3.new(1322.1, 26.0, 2121.0),
+        Vector3.new(1426.1, 179.1, 774.7), Vector3.new(1565.9, 42.0, 1438.4), Vector3.new(-375.9, 35.4, 498.4),
+        Vector3.new(-799.6, 33.0, -762.6), Vector3.new(-613.3, 90.0, 1100.1), Vector3.new(1755.6, 42.0, -454.4),
+        Vector3.new(2384.4, 38.0, -51.0), Vector3.new(-626.7, 16.8, -56.0),
+    }
+    local DEFAULTS = { delay = 5, counts = {} }
+    if type(CFG.elves) ~= "table" then CFG.elves = {} end
+    local EL = {}
+    for k, v in pairs(DEFAULTS) do
+        local got = CFG.elves[k]
+        EL[k] = (got ~= nil and type(got) == type(v)) and got or v
+    end
+    CFG.elves = EL
+    -- contador por cuenta (se guarda con el UserId; otra cuenta empieza con el suyo)
+    local uid = tostring(pl.UserId)
+    local mine = type(EL.counts[uid]) == "table" and EL.counts[uid] or { cur = 0, tot = 20 }
+    EL.counts[uid] = mine
+    local function finished() return (mine.cur or 0) >= (mine.tot or 20) end
+
+    local on, idx, done = false, 0, 0
+    local stateLbl, sw, countLbl
+    local function refreshCount()
+        if countLbl then countLbl.Text = finished() and string.format("Ya obtuviste todos los elfos (%d/%d)", mine.cur, mine.tot) or string.format("Elfos de esta cuenta: %d/%d", mine.cur or 0, mine.tot or 20) end
+    end
+    local function setState(t) if stateLbl then stateLbl.Text = t end end
+
+    local function stopAll()
+        on = false
+        if PIA.tp and PIA.tp.cancel then PIA.tp.cancel() end
+    end
+    -- el aviso del juego "Elf X/20 found" es la unica fuente fiable del conteo
+    local RS = game:GetService("ReplicatedStorage")
+    local ev = RS:FindFirstChild("Events")
+    local notif = ev and ev:FindFirstChild("Notification")
+    if notif then
+        bind(notif.OnClientEvent, function(text)
+            if type(text) ~= "string" then return end
+            local cur, tot = text:match("[Ee]lf%s+(%d+)%s*/%s*(%d+)")
+            if not cur then cur, tot = text:match("(%d+)%s*/%s*(%d+)%s*[Ff]ound") end
+            if cur then
+                mine.cur, mine.tot = tonumber(cur), tonumber(tot) or mine.tot
+                saveCfg()
+                refreshCount()
+                if finished() then
+                    if on then stopAll() end
+                    setState("Ya obtuviste todos los elfos")
+                end
+            end
+        end)
+    end
+
+    local function loop()
+        while alive() and on and not finished() do
+            idx = idx % #SPOTS + 1
+            local dest = SPOTS[idx]
+            setState(string.format("Elfo %d de %d", idx, #SPOTS))
+            if not (PIA.tp and PIA.tp.runTP) then setState("TP no disponible") on = false break end
+            local ok = PIA.tp.runTP(function() return dest end, "Elfo " .. idx, function() return not on or not alive() end, false)
+            if not on then break end
+            if ok then done += 1 end
+            local t0 = os.clock()
+            while on and alive() and os.clock() - t0 < EL.delay do task.wait(.1) end
+        end
+        if sw then sw.set(false) end
+        on = false
+        setState(finished() and "Completo" or "Apagado")
+    end
+
+    local function setOn(v)
+        if v == on then return end
+        if v and finished() then
+            setState("Ya obtuviste todos los elfos")
+            if sw then sw.set(false) end
+            return
+        end
+        on = v
+        if v then idx = 0 task.spawn(loop)
+        elseif PIA.tp and PIA.tp.cancel then PIA.tp.cancel() end
+        if PIA.syncModule then PIA.syncModule("elves") end
+    end
+
+    local win = makeWindow("elves", "AUTO ELFOS", 320, 300)
+    local body = win.body
+    local r1 = rows(body)
+    sw = switchRow(r1, "Auto elfos", "Visita cada punto en orden, con espera entre uno y otro", false, function(v) setOn(v) end)
+    local r2 = rows(body)
+    local c = makeWideRow(r2, "Espera entre puntos (s)", nil, 32)
+    Slider(c, 1, 30, .5, EL.delay, function(v) return string.format("%.1f", v) end, function(v) EL.delay = math.floor(v * 10 + .5) / 10 end, saveCfg)
+    countLbl = label(body, "", 13, F.bold, 0, {LayoutOrder = ord(body)})
+    refreshCount()
+    stateLbl = label(body, "Apagado", 12, F.reg, .1, {LayoutOrder = ord(body)})
+
+    Button(body, "REINICIAR CONTADOR", {size = UDim2.new(1,0,0,30)}, function() mine.cur = 0 saveCfg() refreshCount() setState("Apagado") end).LayoutOrder = ord(body)
+
+    PIA.registerModule{
+        id = "elves", group = "Autofarm", title = "Auto elfos", desc = "Recorre los puntos de los elfos solo",
+        set = function(x) if x then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        get = function() return on end,
+        enable = function(v) setOn(v) sw.set(v) end,
+        destroy = function() on = false end,
+    }
+end)()
 
 bind(gui:GetPropertyChangedSignal("AbsoluteSize"), applyLayout)
 applyLayout()
