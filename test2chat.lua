@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Carros, Autofarm, Elfos, Soltar/Reset, Armas, Arresto, ESP, Extras
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Carros, Autofarm, Elfos, Overclock, Venta, Soltar/Reset, Armas, Arresto, ESP, Extras
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -799,6 +799,13 @@ do
     label(who,"Hola, " .. pl.DisplayName,15,F.bold,0,{LayoutOrder=1})
     label(who,"@" .. pl.Name,11,F.reg,.28,{LayoutOrder=2})
     h4(p,"Modulos")
+    UI.homeGroup = "Todo"
+    local gtabs = rows(p)
+    local gc = makeWideRow(gtabs, "Seccion", nil)
+    Segmented(gc, {{"Todo","Todo"},{"Movimiento","Movimiento"},{"Autofarm","Autofarm"},{"Carros","Carros"},{"Combate","Combate"},{"Supervivencia","Supervivencia"},{"Vision","Vision"},{"Sistema","Sistema"}}, "Todo", function(id)
+        UI.homeGroup = id
+        if PIA._refresh then PIA._refresh() end
+    end)
     modBox = rows(p)
 end
 UI.modSw = {}
@@ -807,6 +814,7 @@ local function refreshModules()
         if c:IsA("GuiObject") then c:Destroy() end
     end
     modBox:SetAttribute("n", 0)
+    UI.modSw = {}
     if #PIA.order == 0 then
         makeRow(modBox, "Sin modulos cargados todavia", "Ejecuta TP, Caos o Autofarm y apareceran aqui.", 0)
         return
@@ -824,10 +832,12 @@ local function refreshModules()
         for _, sid in ipairs(sorted) do if sid == id then found = true break end end
         if m and not found then sorted[#sorted+1] = id end
     end
-    local lastG = nil
+    local lastG, shown = nil, 0
     for _, id in ipairs(sorted) do
         local m = PIA.modules[id]
-        if m then
+        local only = UI.homeGroup
+        if m and (not only or only == "Todo" or (m.group or "Sistema") == only) then
+            shown += 1
             local g = m.group or "Sistema"
             if g ~= lastG then
                 lastG = g
@@ -855,6 +865,7 @@ local function refreshModules()
             end
         end
     end
+    if shown == 0 then makeRow(modBox, "Nada aqui todavia", "Esta seccion no tiene modulos cargados.", 0) end
 end
 PIA._refresh = refreshModules
 function PIA.syncModule(id)
@@ -888,7 +899,7 @@ local THEMES = {{"Rojo",352},{"Naranja",22},{"Ambar",42},{"Verde",145},{"Turques
 do
     local p = newPage("set")
     local initHue = pref("hue", 352)
-    local initName = "Rojo"
+    local initName = "Personalizado"
     for _, t in ipairs(THEMES) do
         if t[2] == initHue then initName = t[1] end
     end
@@ -912,6 +923,47 @@ do
         end
         U.hue = h
         saveCfg()
+    end
+    -- paleta libre: arrastra por el arcoiris y el tema toma ese color exacto
+    do
+        local hueBar = new("TextButton",{Text="",AutoButtonColor=false,BackgroundColor3=white,BorderSizePixel=0,Size=UDim2.new(1,0,0,24),LayoutOrder=3},box)
+        corner(hueBar,"full")
+        local keys = {}
+        for i = 0, 6 do keys[#keys+1] = ColorSequenceKeypoint.new(i/6, hsl(i*60, 1, .6)) end
+        new("UIGradient",{Color=ColorSequence.new(keys)},hueBar)
+        local hk = new("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(math.clamp((initHue % 360)/360, 0, 1),.5),Size=UDim2.fromOffset(8,30),BackgroundColor3=white,BorderSizePixel=0,ZIndex=2},hueBar)
+        corner(hk,4)
+        new("UIStroke",{Color=black,Thickness=1.5,Transparency=.3},hk)
+        local scroller = box:FindFirstAncestorOfClass("ScrollingFrame")
+        local dragging = false
+        local function fromX(x)
+            local w = hueBar.AbsoluteSize.X
+            if w <= 0 then return end
+            local t = math.clamp((x - hueBar.AbsolutePosition.X)/w, 0, 1)
+            hk.Position = UDim2.fromScale(t,.5)
+            local h = t * 360
+            hueNV.Value = h
+            U.hue = h
+            themeName.Text = "Personalizado"
+            for _, s in ipairs(swatches) do s.st.Enabled = false s.ck.Visible = false end
+        end
+        hueBar.InputBegan:Connect(function(i)
+            if isPress(i) then
+                dragging = true
+                if scroller then scroller.ScrollingEnabled = false end
+                fromX(i.Position.X)
+            end
+        end)
+        bind(UIS.InputChanged, function(i)
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then fromX(i.Position.X) end
+        end)
+        bind(UIS.InputEnded, function(i)
+            if dragging and isPress(i) then
+                dragging = false
+                if scroller then scroller.ScrollingEnabled = true end
+                saveCfg()
+            end
+        end)
     end
     for i,t in ipairs(THEMES) do
         local on0 = t[2] == initHue
@@ -1404,7 +1456,7 @@ end
 ;(function()
     local function alive() return genv.PIA == PIA end
     local DEFAULTS = {
-        ver = 8, jumpPower = 300, height = 110, heightA = 45, lowGravity = 2, anchorWait = 6, legacySpam = false, legacyCount = 45, useFlags = false, fallVel = 0, intervalP = .07, intervalL = .07, countP = 1, countL = 1, afterFree = 0, maxRounds = 0,
+        ver = 9, jumpPower = 300, height = 110, heightA = 45, lowGravity = 2, anchorWait = 6, legacySpam = false, legacyCount = 45, useFlags = false, fallVel = 0, intervalP = .07, intervalL = .07, countP = 1, countL = 1, afterFree = 0, maxRounds = 0,
         offsetY = 3, successDist = 30, telemetry = true,
         airWait = .7, skyMax = 2, walkWait = 6, freeMove = 1.5, confirmSecs = 2.5, blackTP = true,
     }
@@ -2670,7 +2722,7 @@ end)()
     local rk = rows(body)
     for _, nm in ipairs({"SUBIR","VIAJERO","BLOQUEAR","GUARDAR"}) do
         local kc = makeWideRow(rk, "Tecla " .. nm, nil)
-        local tb = new("TextBox",{Size=UDim2.fromOffset(44,26),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=tostring(CC.keys[nm] or ""),PlaceholderText="-",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=13,Font=F.bold,ClearTextOnFocus=false,MaxVisibleGraphemes=1},kc)
+        local tb = new("TextBox",{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,0,0,0),Size=UDim2.fromOffset(44,26),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=tostring(CC.keys[nm] or ""),PlaceholderText="-",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=13,Font=F.bold,ClearTextOnFocus=false,MaxVisibleGraphemes=1},kc)
         corner(tb,8)
         tb.FocusLost:Connect(function()
             local k = keyName(tb.Text)
@@ -2951,6 +3003,8 @@ end)()
         if not Interact then return 0 end
         local n = 0
         for _, lp in ipairs(myPrinters()) do
+            local la = lp:GetAttribute("Locked") -- atributo del juego (visto en tu script de overclock): false = ya desbloqueada
+            if la == false then unlocked[lp] = true end
             if force or not unlocked[lp] then
                 local m = mainOf(lp)
                 if m then
@@ -3234,6 +3288,7 @@ end)()
         DR[k] = (got ~= nil and type(got) == type(v)) and got or v
     end
     CFG.dr = DR
+    DR.resetDelay, DR.resetRetry, DR.resetTries, DR.myRank = .05, .2, 8, -1 -- fijos (ya no son ajustables)
     if DR.resetDelay >= .2 then DR.resetDelay = .05 end -- valores viejos mas lentos
     if DR.resetRetry >= .5 then DR.resetRetry = .2 end
 
@@ -3941,9 +3996,17 @@ end)()
     end
     if EX.key ~= "" then task.spawn(tryKey, EX.key, true) end
 
-    local win = makeWindow("extras", "EXTRAS", 330, 380)
+    local win = makeWindow("extras", "EXTRAS", 330, 400)
     local body = win.body
-    local r = rows(body)
+    local function newPage(vis)
+        local f = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,Visible=vis,LayoutOrder=2},body)
+        list(f,{Padding=UDim.new(0,8)})
+        return f
+    end
+    local pm, pk = newPage(true), newPage(false)
+    local tabs = new("Frame",{BackgroundTransparency=1,Size=UDim2.new(1,0,0,34),LayoutOrder=1},body)
+    Segmented(tabs, {{"msg","Mensaje"},{"key","Clave"}}, "msg", function(id) pm.Visible = id == "msg" pk.Visible = id == "key" end)
+    local r = rows(pm)
     local mb, modeLbl, sendLbl
     local function refreshMode()
         if modeLbl then modeLbl.Text = EX.custom and "Mensaje personalizado" or "Signature (al azar)" end
@@ -3951,26 +4014,28 @@ end)()
         if sendLbl then sendLbl.Text = EX.custom and "ENVIAR MI MENSAJE" or "ENVIAR SIGNATURE" end
     end
     switchRow(r, "Signature", "Mensaje automatico al cargar", EX.sig, function(v) EX.sig = v saveCfg() end)
-    local mr = makeWideRow(r, "Modo", nil)
-    modeLbl = label(mr, "", 12, F.reg, .1, {})
-    Button(mr, ">", {size = UDim2.new(0,34,0,26)}, function() EX.custom = not EX.custom saveCfg() refreshMode() end)
-    mb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=EX.ctext,PlaceholderText="Tu mensaje (vacio = no envia)",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(body)},body)
+    local mr = makeWideRow(r, "Modo", nil, 30)
+    modeLbl = label(mr, "", 12, F.reg, .1, {AnchorPoint = Vector2.new(0,.5), Position = UDim2.new(0,0,.5,0)})
+    local arrow = Button(mr, ">", {size = UDim2.new(0,40,0,28)}, function() EX.custom = not EX.custom saveCfg() refreshMode() end)
+    arrow.AnchorPoint = Vector2.new(1,.5)
+    arrow.Position = UDim2.new(1,0,.5,0)
+    mb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=EX.ctext,PlaceholderText="Tu mensaje (vacio = no envia)",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(pm)},pm)
     corner(mb,8)
     pad(mb,8,0)
     mb.FocusLost:Connect(function() EX.ctext = mb.Text saveCfg() end)
-    local sb, sl = Button(body, "ENVIAR SIGNATURE", {prim = true, size = UDim2.new(1,0,0,32)}, function() task.spawn(post) end)
-    sb.LayoutOrder = ord(body)
+    local sb, sl = Button(pm, "ENVIAR SIGNATURE", {prim = true, size = UDim2.new(1,0,0,32)}, function() task.spawn(post) end)
+    sb.LayoutOrder = ord(pm)
     sendLbl = sl
     refreshMode()
-    label(body, "Clave (logs y ajustes tecnicos)", 12, F.bold, 0, {LayoutOrder = ord(body)})
-    local tb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text="",PlaceholderText="Clave...",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(body)},body)
+    label(pk, "Clave (logs y ajustes tecnicos)", 12, F.bold, 0, {LayoutOrder = ord(pk)})
+    local tb = new("TextBox",{Size=UDim2.new(1,0,0,30),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text="",PlaceholderText="Clave...",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=12,Font=F.reg,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=ord(pk)},pk)
     corner(tb,8)
     pad(tb,8,0)
-    local ab = Button(body, "ACTIVAR CLAVE", {prim = true, size = UDim2.new(1,0,0,32)}, function()
+    local ab = Button(pk, "ACTIVAR CLAVE", {prim = true, size = UDim2.new(1,0,0,32)}, function()
         task.spawn(function() setStatus("Comprobando...") tryKey(tb.Text, false) end)
     end)
-    ab.LayoutOrder = ord(body)
-    statusLbl = label(body, "", 11, F.reg, .28, {LayoutOrder = ord(body)})
+    ab.LayoutOrder = ord(pk)
+    statusLbl = label(pk, "", 11, F.reg, .28, {LayoutOrder = ord(pk)})
     win.onClose = function() if PIA._refresh then PIA._refresh() end end
 
     PIA.registerModule{
@@ -4009,6 +4074,7 @@ end)()
         local got = CFG.gun[k]
         GC[k] = (got ~= nil and type(got) == type(v)) and got or v
     end
+    GC.fireMult, GC.reloadCut = DEFAULTS.fireMult, DEFAULTS.reloadCut -- fijos: no se ajustan
     CFG.gun = GC
 
     -- sin calibrar: mismos valores del script del usuario
@@ -4085,13 +4151,14 @@ end)()
     end)
 
     -- Retroceso de camara (CameraFX.Kick): multiplicadores sobre el valor del arma (sin calibrar, del script del usuario)
-    local RDEF = { enabled = false, climb = 0, up = .5, side = 0, push = .5, shake = 0, fov = .5 }
+    local RDEF = { enabled = false, climb = 0, up = 0, side = 0, push = 0, shake = 0, fov = 0 }
     if type(CFG.recoil) ~= "table" then CFG.recoil = {} end
     local RC = {}
     for k, v in pairs(RDEF) do
         local got = CFG.recoil[k]
         RC[k] = (got ~= nil and type(got) == type(v)) and got or v
     end
+    for k, v in pairs(RDEF) do if k ~= "enabled" then RC[k] = v end end -- multiplicadores fijos
     CFG.recoil = RC
     local originalKick
     if CameraFX then
@@ -4103,8 +4170,8 @@ end)()
             if type(value) == "number" then return value * mult end
             return value
         end
-        CameraFX.Kick = function(recoil, aimScale, rng)
-            if not RC.enabled or type(recoil) ~= "table" then return originalKick(recoil, aimScale, rng) end
+        CameraFX.Kick = function(recoil, ...)
+            if not RC.enabled or type(recoil) ~= "table" then return originalKick(recoil, ...) end
             local r = table.clone(recoil)
             r.Up = scale(recoil, "Up", RC.up)
             r.Side = scale(recoil, "Side", RC.side)
@@ -4112,7 +4179,7 @@ end)()
             r.Push = scale(recoil, "Push", RC.push, .5)
             r.Shake = scale(recoil, "Shake", RC.shake)
             r.Fov = scale(recoil, "Fov", RC.fov)
-            return originalKick(r, aimScale, rng)
+            return originalKick(r, ...)
         end
     end
 
@@ -4126,18 +4193,6 @@ end)()
     end)
     if CameraFX then
         switchRow(r, "Menos retroceso", "Reduce el retroceso de camara al disparar", RC.enabled, function(v) RC.enabled = v saveCfg() end)
-    end
-    local r2 = rows(body)
-    local c1 = makeWideRow(r2, "Recarga mas corta (s)", nil, 32)
-    Slider(c1, 0, .2, .05, GC.reloadCut, function(v) return string.format("%.2f", v) end, function(v) GC.reloadCut = v if s.w then apply() end end, saveCfg)
-    local c2 = makeWideRow(r2, "Cadencia (x del original)", nil, 32)
-    Slider(c2, .3, 1, .05, GC.fireMult, function(v) return string.format("%.2f", v) end, function(v) GC.fireMult = v if s.w then apply() end end, saveCfg)
-    if CameraFX then
-        local r3 = rows(body)
-        for _, o in ipairs({{"Subida (Up)", "up"}, {"Lateral (Side)", "side"}, {"Ascenso (Climb)", "climb"}, {"Empuje (Push)", "push"}, {"Temblor (Shake)", "shake"}, {"Campo de vision (Fov)", "fov"}}) do
-            local c = makeWideRow(r3, o[1], nil, 32)
-            Slider(c, 0, 1, .05, RC[o[2]], function(v) return string.format("%.2f", v) end, function(v) RC[o[2]] = v end, saveCfg)
-        end
     end
     local ab = Button(body, "AIMBOT (HUB)", {size = UDim2.new(1,0,0,32)}, function()
         pcall(function()
@@ -4331,7 +4386,7 @@ end)()
         return DIG[k] or k
     end
     local ck = makeWideRow(r1, "Tecla manual (PC): una letra o numero", nil)
-    local ktb = new("TextBox",{Size=UDim2.fromOffset(44,26),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=AR.key,PlaceholderText="-",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=13,Font=F.bold,ClearTextOnFocus=false,MaxVisibleGraphemes=1},ck)
+    local ktb = new("TextBox",{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,0,0,0),Size=UDim2.fromOffset(44,26),BackgroundColor3=black,BackgroundTransparency=.72,TextColor3=white,Text=AR.key,PlaceholderText="-",PlaceholderColor3=Color3.fromRGB(170,170,180),TextSize=13,Font=F.bold,ClearTextOnFocus=false,MaxVisibleGraphemes=1},ck)
     corner(ktb,8)
     ktb.FocusLost:Connect(function()
         AR.key = keyName(ktb.Text) and ktb.Text:upper():gsub("%s","") or ""
@@ -4619,6 +4674,483 @@ end)()
 
     PIA.registerModule{
         id = "elves", group = "Autofarm", title = "Auto elfos", desc = "Recorre los puntos de los elfos solo",
+        set = function(x) if x then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        get = function() return on end,
+        enable = function(v) setOn(v) sw.set(v) end,
+        destroy = function() on = false end,
+    }
+end)()
+-- ===== Modulo AUTO OVERCLOCK: pone el Overclocker a tus impresoras y deja que el servidor termine solo =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local Rs = game:GetService("ReplicatedStorage")
+    local ev = Rs:FindFirstChild("Events")
+    local OC = ev and ev:FindFirstChild("Overclock")
+    local cfgT
+    local cfgMod = Rs:FindFirstChild("Bitcoin") and Rs.Bitcoin:FindFirstChild("Config")
+    if cfgMod then pcall(function() cfgT = require(cfgMod) end) end
+    local TOOL = cfgT and cfgT.OVERCLOCKER or "Overclocker"
+    local RANGE = cfgT and cfgT.UseRange or 14
+    local HOLD = (cfgT and cfgT.OverclockTime or 20) + 5 -- no repetir sobre la misma impresora mientras trabaja
+
+    local on, done, started = false, 0, nil
+    local pending = setmetatable({}, {__mode = "k"})
+    local sw, stLbl
+
+    if OC and OC:IsA("RemoteEvent") then
+        bind(OC.OnClientEvent, function(act, data)
+            if act == "End" and data == "Done" then done += 1 end
+        end)
+    end
+
+    local function partOf(m)
+        if m:IsA("BasePart") then return m end
+        return m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
+    end
+    local function equip()
+        local c = pl.Character
+        if not c then return false end
+        if c:FindFirstChild(TOOL) then return true end
+        local bp = pl:FindFirstChild("Backpack")
+        local t = bp and bp:FindFirstChild(TOOL)
+        local h = c:FindFirstChildOfClass("Humanoid")
+        if t and h then pcall(function() h:EquipTool(t) end) end
+        return c:FindFirstChild(TOOL) ~= nil
+    end
+    local function setStatus(t) if stLbl then stLbl.Text = t end end
+
+    local function step()
+        -- el juego cancela si el tool no esta en la mano: se mantiene equipado mientras haya impresoras trabajando
+        for _, t in pairs(pending) do
+            if os.clock() - t < HOLD then equip() break end
+        end
+        local f = workspace:FindFirstChild("Laptops")
+        local hrp = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+        if not (f and hrp and OC) then setStatus(OC and "Esperando" or "No disponible en este juego") return end
+        local n, sent = 0, 0
+        for _, m in ipairs(f:GetChildren()) do
+            if (m:IsA("Model") or m:IsA("Folder")) and m.Name:find(pl.Name .. "'s", 1, true)
+               and m:GetAttribute("Overclocked") ~= true and m:GetAttribute("Locked") ~= true
+               and not (pending[m] and os.clock() - pending[m] < HOLD) then
+                local p = partOf(m)
+                if p and (p.Position - hrp.Position).Magnitude <= RANGE then
+                    n += 1
+                    if not equip() then setStatus("No tienes el Overclocker") return end
+                    pending[m] = os.clock()
+                    pcall(function() OC:FireServer("Begin", m) end)
+                    sent += 1
+                    task.wait(.3)
+                end
+            end
+        end
+        setStatus(sent > 0 and ("Puesto en " .. sent) or "Nada por hacer cerca")
+    end
+
+    local function setOn(v)
+        if v == on then return end
+        on = v
+        if v then
+            started = os.clock()
+            task.spawn(function()
+                while alive() and on do
+                    pcall(step)
+                    task.wait(1.5)
+                end
+            end)
+        else
+            setStatus("Apagado")
+        end
+        if PIA.syncModule then PIA.syncModule("overclock") end
+    end
+
+    local win = makeWindow("overclock", "AUTO OVERCLOCK", 320, 250)
+    local body = win.body
+    local r = rows(body)
+    sw = switchRow(r, "Auto overclock", "Pone el Overclocker a tus impresoras cercanas y ya", false, function(v) setOn(v) end)
+    local c = card(body, "a")
+    local l1 = label(c, "Completados: 0", 13, F.bold, 0, {LayoutOrder = 1})
+    local l2 = label(c, "Activo: --", 12, F.reg, .1, {LayoutOrder = 2})
+    stLbl = label(c, "Apagado", 12, F.reg, .1, {LayoutOrder = 3})
+    task.spawn(function()
+        while alive() do
+            task.wait(.5)
+            l1.Text = "Completados: " .. done
+            if on and started then
+                local el = math.floor(os.clock() - started)
+                l2.Text = string.format("Activo: %02d:%02d:%02d", el // 3600, el % 3600 // 60, el % 60)
+            end
+        end
+    end)
+
+    PIA.registerModule{
+        id = "overclock", group = "Autofarm", title = "Auto overclock", desc = "Overclock a tus impresoras cercanas, solo",
+        set = function(x) if x then win.open() else win.close() end end,
+        isOpen = win.isOpen,
+        get = function() return on end,
+        enable = function(v) setOn(v) sw.set(v) end,
+        destroy = function() on = false end,
+    }
+end)()
+-- ===== Modulo VENTA INTELIGENTE: cuando te piden un item, lo compra si hace falta y lo vende con tu porcentaje =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local Rs = game:GetService("ReplicatedStorage")
+    local ev = Rs:FindFirstChild("Events")
+    local Notification = ev and ev:FindFirstChild("Notification")
+    local SendTradeRequest = ev and ev:FindFirstChild("SendTradeRequest")
+    local Unstore = ev and ev:FindFirstChild("Unstore")
+    local Store = ev and ev:FindFirstChild("Store")
+    local BuyTeamShopItem = ev and ev:FindFirstChild("BuyTeamShopItem")
+
+    local DEFAULTS = { markup = 10, chat = true }
+    if type(CFG.sale) ~= "table" then CFG.sale = {} end
+    local SL = {}
+    for k, v in pairs(DEFAULTS) do
+        local got = CFG.sale[k]
+        SL[k] = (got ~= nil and type(got) == type(v)) and got or v
+    end
+    CFG.sale = SL
+
+    -- valores del script ATR4 del usuario (sin calibrar)
+    local T = { cooldown = 3, tradeTimeout = 20, queueExpiry = 30, dedup = 5, maxQueue = 20, buyCooldown = 15, buyWait = 1.8 }
+    local MSG = {
+        noStock = {"No tenemos stock!", "Se los acabaron ;c", "Ya no hay en existencia"},
+        noMoney = {"No hay dinero...", "Ando corto de efectivo ;c", "No me alcanza ahora"},
+        cannotBuy = {"No puedo comprar eso", "No me deja ese item", "No lo puedo comprar"},
+        bought = {"Listo, ya lo tengo", "Comprado, en un seg te lo mando", "Ya lo compre, espera"},
+        sent = {"Te mande el trade", "Ahi va el trade", "Trade enviado, acepta"},
+        accepted = {"Gracias por la compra!", "Listo, disfruta"},
+        rejected = {"Rechazaste el trade :c", "No aceptaste..."},
+        timeout = {"Te tardaste, lo guarde", "No respondiste, next"},
+        escalation = {"Ya te dije que no se puede", "Por favor, ya no preguntes"},
+    }
+
+    local on, started = false, nil
+    local queue, current, lastTradeAt = {}, nil, 0
+    local recent, buyFails, failures, escAt = {}, {}, {}, {}
+    local S = { sales = 0, revenue = 0, spent = 0, failed = 0 }
+    local known = {}
+    local sw, logf
+
+    local function log(t) if logf then logf(t) end end
+    local function clean(text)
+        if type(text) ~= "string" then return "" end
+        return (text:gsub("<.->", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+    end
+    local function strip(s)
+        return (s:gsub("^an%s+", ""):gsub("^a%s+", ""):gsub("^the%s+", ""):gsub("^el%s+", ""):gsub("^la%s+", ""):gsub("^los%s+", ""):gsub("^las%s+", ""))
+    end
+    local function resolvePlayer(name)
+        if type(name) ~= "string" or name == "" then return nil end
+        local low = name:lower()
+        for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
+            if p.Name:lower() == low or p.DisplayName:lower() == low then return p end
+        end
+        for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
+            if p.Name:lower():find(low, 1, true) or p.DisplayName:lower():find(low, 1, true) then return p end
+        end
+        return nil
+    end
+    local function refreshKnown()
+        table.clear(known)
+        for _, c in ipairs({pl:FindFirstChild("Stored"), pl:FindFirstChild("Backpack"), pl.Character}) do
+            if c then for _, t in ipairs(c:GetChildren()) do if t:IsA("Tool") then known[t.Name] = true end end end
+        end
+    end
+    local function matchKnown(name)
+        name = strip(clean(name))
+        if known[name] then return name end
+        local nl = name:lower()
+        for k in pairs(known) do if k:lower() == nl then return k end end
+        for k in pairs(known) do if nl:find(k:lower(), 1, true) or k:lower():find(nl, 1, true) then return k end end
+        return nil
+    end
+    local ASK = {
+        "([%w_]+)%s+quiere%s+(.-)%s*$", "([%w_]+)%s+wants%s+to%s+buy%s+(.-)%s*$", "([%w_]+)%s+is%s+looking%s+to%s+buy%s+(.-)%s*$",
+        "([%w_]+)%s+is%s+asking%s+for%s+(.-)%s*$", "([%w_]+)%s+asked%s+to%s+buy%s+(.-)%s*$", "([%w_]+)%s+is%s+buying%s+(.-)%s*$", "([%w_]+)%s+wants%s+(.-)%s*$",
+    }
+    local function parseAsk(text)
+        local c = clean(text)
+        for _, pat in ipairs(ASK) do
+            local p, i = c:match(pat)
+            if p and i and #p > 1 and #i > 1 then
+                i = clean(i):gsub("%s+for%s+.*$", ""):gsub("%s*%([^%)]*%)%s*$", ""):gsub("%s*%$?%d+%s*$", "")
+                return clean(p), clean(i)
+            end
+        end
+        return nil
+    end
+
+    local function tradeable(tool)
+        local st = tool:FindFirstChild("Stats")
+        local sellable = st and st:FindFirstChild("Sellable")
+        if sellable and sellable:IsA("ValueBase") and sellable.Value ~= true then return false end
+        if tool:GetAttribute("NoTrade") == true or tool:GetAttribute("Storable") ~= nil or tool:GetAttribute("RobuxItem") ~= nil or tool:GetAttribute("CarryOnly") == true then return false end
+        return true
+    end
+    local function allTools(name)
+        local out = {}
+        for _, pair in ipairs({{pl.Character, "character"}, {pl:FindFirstChild("Backpack"), "backpack"}, {pl:FindFirstChild("Stored"), "stored"}}) do
+            if pair[1] then for _, c in ipairs(pair[1]:GetChildren()) do
+                if c:IsA("Tool") and c.Name == name then out[#out+1] = {tool = c, where = pair[2]} end
+            end end
+        end
+        return out
+    end
+    local function findTradeable(name)
+        local all = allTools(name)
+        for _, loc in ipairs({"stored", "backpack", "character"}) do
+            for _, e in ipairs(all) do
+                if e.where == loc and tradeable(e.tool) then return e.tool, e.where end
+            end
+        end
+        return nil
+    end
+    local function tryUnstore(name)
+        local stored = pl:FindFirstChild("Stored")
+        local tool = stored and stored:FindFirstChild(name)
+        if not (Unstore and tool) then return false end
+        for _, fn in ipairs({
+            function() Unstore:FireServer(tool) end, function() Unstore:FireServer(name) end,
+            function() Unstore:FireServer(tool, "Take") end, function() Unstore:FireServer("Take", tool) end,
+            function() Unstore:FireServer(name, tool) end,
+        }) do
+            pcall(fn)
+            task.wait(.15)
+            local bp, ch = pl:FindFirstChild("Backpack"), pl.Character
+            if (bp and bp:FindFirstChild(name)) or (ch and ch:FindFirstChild(name)) then return true end
+        end
+        return false
+    end
+    local function basePrice(name)
+        for _, e in ipairs(allTools(name)) do
+            local st = e.tool:FindFirstChild("Stats")
+            local pr = st and st:FindFirstChild("Price")
+            if pr and pr:IsA("ValueBase") then return pr.Value end
+        end
+        return nil
+    end
+    local function storeBack(tool)
+        if not (tool and tool.Parent) then return end
+        if pl.Character and tool.Parent == pl.Character then
+            local h = pl.Character:FindFirstChildOfClass("Humanoid")
+            if h then pcall(function() h:UnequipTools() end) end
+            task.wait(.1)
+        end
+        if Store then pcall(function() Store:FireServer(tool) end) end
+    end
+    local function dosh()
+        local ls = pl:FindFirstChild("leaderstats")
+        local d = ls and ls:FindFirstChild("Dosh")
+        return d and d.Value or -1
+    end
+
+    -- compra: si el Dosh baja, se compro. Devuelve tool o (nil, motivo)
+    local function autoBuy(name)
+        if not BuyTeamShopItem then return nil, "cannotBuy" end
+        if os.clock() - (buyFails[name] or 0) < T.buyCooldown then return nil, "cannotBuy" end
+        local before = dosh()
+        if before < 20 then buyFails[name] = os.clock() return nil, "noMoney" end
+        pcall(function() BuyTeamShopItem:FireServer(name) end)
+        task.wait(T.buyWait)
+        local spent = before - dosh()
+        if spent <= 0 then
+            buyFails[name] = os.clock()
+            log("compra fallida: " .. name)
+            return nil, before < 50 and "noMoney" or "noStock"
+        end
+        S.spent += spent
+        log("compra ok: " .. name .. " -" .. spent)
+        task.wait(.4)
+        local tool = findTradeable(name)
+        if not tool then buyFails[name] = os.clock() return nil, "cannotBuy" end
+        return tool, nil, spent
+    end
+
+    local function pick(cat) local l = MSG[cat] return l and l[math.random(#l)] end
+    local function say(msg)
+        if not (msg and SL.chat) then return end
+        pcall(function()
+            local ch = game:GetService("TextChatService").TextChannels:FindFirstChild("RBXGeneral")
+            if ch then ch:SendAsync(msg) end
+        end)
+    end
+    local function failMsg(pname, item, cat)
+        local key = pname .. "|" .. item
+        local n = (failures[key] or 0) + 1
+        failures[key] = n
+        if n >= 3 then
+            if os.clock() - (escAt[key] or 0) < 30 then return end
+            escAt[key] = os.clock()
+            say(pick("escalation"))
+        else
+            say(pick(cat))
+        end
+    end
+
+    local function process(req)
+        local player = resolvePlayer(req.player)
+        if not player then return end
+        local item = req.item
+        local tool, where = findTradeable(item)
+        local boughtCost = 0
+        local wasBought = false
+        if not tool then
+            local bt, why, spent = autoBuy(item)
+            if not bt then failMsg(player.Name, item, why or "cannotBuy") return end
+            tool, where, wasBought, boughtCost = bt, "backpack", true, spent or 0
+            local _, w2 = findTradeable(item)
+            where = w2 or where
+        end
+        if where == "stored" then
+            if not tryUnstore(item) then S.failed += 1 return end
+            tool = nil
+            for _, e in ipairs(allTools(item)) do
+                if (e.where == "backpack" or e.where == "character") and tradeable(e.tool) then tool = e.tool break end
+            end
+            if not tool then S.failed += 1 return end
+        end
+        local base = basePrice(item)
+        if not base then return end
+        local price = math.max(math.floor(base + base * (SL.markup / 100)), base)
+        local h = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+        if h and tool.Parent == pl:FindFirstChild("Backpack") then
+            pcall(function() h:EquipTool(tool) end)
+            task.wait(.15)
+            tool = pl.Character and pl.Character:FindFirstChild(item) or tool
+        end
+        local cur = { player = player, item = item, tool = tool, price = price, cost = wasBought and boughtCost or 0 }
+        current = cur
+        if not (SendTradeRequest and pcall(function() SendTradeRequest:FireServer(player, tool, price) end)) then
+            storeBack(tool) current = nil S.failed += 1 return
+        end
+        log(string.format("trade enviado a %s: %s", player.Name, item))
+        say(pick(wasBought and "bought" or "sent"))
+        local deadline = os.clock() + T.tradeTimeout
+        while current == cur and os.clock() < deadline do task.wait(.2) end
+        if current == cur then
+            if tool and tool.Parent and tradeable(tool) then storeBack(tool) end
+            current = nil
+            S.failed += 1
+            failMsg(player.Name, item, "timeout")
+        end
+    end
+
+    local ACC = {"ha%s+aceptado%s+tu%s+intercambio", "accepted%s+your%s+trade", "trade%s+accepted", "intercambio%s+aceptado", "has%s+accepted"}
+    local REJ = {"rechazado%s+tu%s+intercambio", "rejected%s+your%s+trade", "trade%s+rejected", "intercambio%s+rechazado", "ha%s+cancelado", "trade%s+cancelled", "trade%s+expired", "declined", "denied",
+        "can't%s+be%s+traded", "cannot%s+be%s+traded", "no%s+se%s+puede%s+intercambiar"}
+    local function outcome(text)
+        local cur = current
+        if not cur then return end
+        local low = clean(text):lower()
+        for _, p in ipairs(ACC) do
+            if low:find(p) then
+                S.sales += 1
+                S.revenue += cur.price
+                current = nil
+                failures[cur.player.Name .. "|" .. cur.item] = nil
+                say(pick("accepted"))
+                return
+            end
+        end
+        for _, p in ipairs(REJ) do
+            if low:find(p) then
+                if cur.tool and cur.tool.Parent and tradeable(cur.tool) then storeBack(cur.tool) end
+                current = nil
+                S.failed += 1
+                failMsg(cur.player.Name, cur.item, "rejected")
+                return
+            end
+        end
+    end
+    local function handle(text)
+        if not on or type(text) ~= "string" then return end
+        local c = clean(text)
+        if #c < 5 then return end
+        if current then outcome(c) end
+        local pname, iname = parseAsk(c)
+        if not (pname and iname) then return end
+        refreshKnown()
+        iname = strip(clean(iname))
+        iname = matchKnown(iname) or iname
+        local player = resolvePlayer(pname)
+        if not player or player == pl then return end
+        local key = player.Name .. "|" .. iname
+        if os.clock() - (recent[key] or 0) < T.dedup then return end
+        recent[key] = os.clock()
+        if #queue >= T.maxQueue then return end
+        log(string.format("pedido: %s quiere %s", player.Name, iname))
+        queue[#queue + 1] = { player = player.Name, item = iname, at = os.clock() }
+    end
+
+    if Notification and Notification:IsA("RemoteEvent") then
+        bind(Notification.OnClientEvent, function(t) handle(t) end)
+    end
+    local pg = pl:FindFirstChild("PlayerGui")
+    if pg then
+        bind(pg.DescendantAdded, function(d)
+            if not (d:IsA("TextLabel") or d:IsA("TextButton")) then return end
+            task.defer(function() handle(d.Text) end)
+            d:GetPropertyChangedSignal("Text"):Connect(function() handle(d.Text) end) -- muere con el label
+        end)
+    end
+
+    task.spawn(function()
+        while alive() do
+            task.wait(.3)
+            if on and not current and #queue > 0 and os.clock() - lastTradeAt >= T.cooldown then
+                local req = table.remove(queue, 1)
+                if os.clock() - req.at <= T.queueExpiry then
+                    lastTradeAt = os.clock()
+                    local ok, err = pcall(process, req)
+                    if not ok then log("error: " .. tostring(err)) end
+                end
+            end
+        end
+    end)
+
+    local function setOn(v)
+        if v == on then return end
+        on = v
+        if v then started = os.clock() S.sales, S.revenue, S.spent, S.failed = 0, 0, 0, 0 queue = {} end
+        if PIA.syncModule then PIA.syncModule("sale") end
+    end
+
+    local win = makeWindow("sale", "VENTA INTELIGENTE", 340, 520)
+    local body = win.body
+    local r = rows(body)
+    sw = switchRow(r, "Venta inteligente", "Cuando te pidan algo, lo compra si hace falta y te manda el trade", false, function(v) setOn(v) end)
+    switchRow(r, "Responder en el chat", nil, SL.chat, function(v) SL.chat = v saveCfg() end)
+    local r2 = rows(body)
+    local c1 = makeWideRow(r2, "Porcentaje de ganancia (%)", nil, 32)
+    Slider(c1, 0, 100, 1, SL.markup, function(v) return string.format("%d%%", v) end, function(v) SL.markup = math.floor(v + .5) end, saveCfg)
+    local c = card(body, "a")
+    local l1 = label(c, "Ventas: 0", 13, F.bold, 0, {LayoutOrder = 1})
+    local l2 = label(c, "Ingresos: 0", 12, F.reg, .1, {LayoutOrder = 2})
+    local l3 = label(c, "Gastado en compras: 0", 12, F.reg, .1, {LayoutOrder = 3})
+    local l4 = label(c, "Ganancia: 0", 13, F.bold, 0, {LayoutOrder = 4})
+    local l5 = label(c, "Activo: --", 12, F.reg, .1, {LayoutOrder = 5})
+    local l6 = label(c, "En espera: 0", 12, F.reg, .1, {LayoutOrder = 6})
+    logf = makeLog(body)
+    local function fmt(n) return tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "") end
+    task.spawn(function()
+        while alive() do
+            task.wait(.5)
+            l1.Text = "Ventas: " .. S.sales
+            l2.Text = "Ingresos: " .. fmt(S.revenue)
+            l3.Text = "Gastado en compras: " .. fmt(S.spent)
+            l4.Text = "Ganancia: " .. fmt(S.revenue - S.spent)
+            l6.Text = "En espera: " .. #queue
+            if on and started then
+                local el = math.floor(os.clock() - started)
+                l5.Text = string.format("Activo: %02d:%02d:%02d", el // 3600, el % 3600 // 60, el % 60)
+            end
+        end
+    end)
+
+    PIA.registerModule{
+        id = "sale", group = "Autofarm", title = "Venta inteligente", desc = "Compra y vende lo que te pidan, con tu porcentaje",
         set = function(x) if x then win.open() else win.close() end end,
         isOpen = win.isOpen,
         get = function() return on end,
