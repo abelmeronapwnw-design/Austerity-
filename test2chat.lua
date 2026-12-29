@@ -1,4 +1,4 @@
--- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Carros, Autofarm, Elfos, Overclock, Venta, Soltar/Reset, Armas, Arresto, ESP, Extras
+-- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Carros, Autofarm, Elfos, Venta, Soltar/Reset, Armas, Arresto, ESP, Extras
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
 
@@ -4783,14 +4783,6 @@ end)()
         end
     end)
 
-    PIA.registerModule{
-        id = "overclock", group = "Autofarm", title = "Auto overclock", desc = "Overclock a tus impresoras cercanas, solo",
-        set = function(x) if x then win.open() else win.close() end end,
-        isOpen = win.isOpen,
-        get = function() return on end,
-        enable = function(v) setOn(v) sw.set(v) end,
-        destroy = function() on = false end,
-    }
 end)()
 -- ===== Modulo VENTA INTELIGENTE: cuando te piden un item, lo compra si hace falta y lo vende con tu porcentaje =====
 ;(function()
