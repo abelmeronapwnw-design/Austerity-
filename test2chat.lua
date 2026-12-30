@@ -1716,7 +1716,7 @@ end
                     end
                     local d0, g0 = destOf(getPos())
                     aerial = not g0
-                    local nTP, gap = g0 and 1 or 3, g0 and interval or .7 -- regla: suelo = 1 TP; aire = 3 TP cada 0.7 s
+                    local nTP, gap = g0 and 1 or 5, g0 and interval or .7 -- regla: suelo = 1 TP; aire = 3 TP cada 0.7 s
                     for _ = 1, nTP do
                         if cancel or not alive() then return end
                         local ch2, h3, hrp3 = getChar()
@@ -2865,7 +2865,7 @@ end)()
         giveUpCycles = 3,                      -- ciclos sin poder completar las 3 antes de seguir con las que hay
         cycle = 4,
         -- 4 campos (dados por el usuario): se usa el primero libre; si alguien mas esta farmeando ahi, se pasa al siguiente
-        farmSpots = { Vector3.new(2671, -3, 1944), Vector3.new(2629, -3, 1942), Vector3.new(2593, -3, 1937), Vector3.new(2537, -3, 1938) },
+        farmSpots = { Vector3.new(2070, 13, 224), Vector3.new(2075, 13, 147), Vector3.new(2087, 13, 86), Vector3.new(2115, 13, 53), Vector3.new(2152, 13, 26), Vector3.new(2671, -3, 1944), Vector3.new(2629, -3, 1942), Vector3.new(2593, -3, 1937), Vector3.new(2537, -3, 1938) },
         spotRadius = 18,     -- sin calibrar: distancia a la que otro jugador cuenta como "farmeando ahi"
         printerRadius = 60,  -- sin calibrar: solo cuentan las impresoras cerca del campo actual
     }
@@ -2999,17 +2999,23 @@ end)()
         log("Place fallback ok=" .. tostring(ok) .. " res=" .. tostring(res))
     end
     -- F se manda UNA vez por impresora (si F alterna el bloqueo, repetirlo la volvia a bloquear y E pedia desbloquear; sin verificar)
+    local lastF = setmetatable({}, {__mode = "k"})
     local function unlockPrinters(force)
         if not Interact then return 0 end
         local n = 0
         for _, lp in ipairs(myPrinters()) do
-            local la = lp:GetAttribute("Locked") -- atributo del juego (visto en tu script de overclock): false = ya desbloqueada
-            if la == false then unlocked[lp] = true end
-            if force or not unlocked[lp] then
+            -- estado real si el juego lo expone (atributo Locked); si no, se asume por lo que ya mandamos
+            local la = lp:GetAttribute("Locked")
+            local need
+            if la == false then unlocked[lp] = true need = false
+            elseif la == true then unlocked[lp] = false need = os.clock() - (lastF[lp] or 0) > 3
+            else need = force or not unlocked[lp] end
+            if need then
                 local m = mainOf(lp)
                 if m then
                     Interact:FireServer(m, "F")
-                    unlocked[lp] = true
+                    lastF[lp] = os.clock()
+                    if la == nil then unlocked[lp] = true end
                     n += 1
                 end
             end
@@ -3021,7 +3027,8 @@ end)()
         if not Interact then return end
         local n = 0
         for _, lp in ipairs(myPrinters()) do
-            if unlocked[lp] then
+            local la = lp:GetAttribute("Locked")
+            if la == false or (la == nil and unlocked[lp]) then
                 local m = mainOf(lp)
                 if m then Interact:FireServer(m, "E") n += 1 end
             end
@@ -3087,10 +3094,13 @@ end)()
         log("TP fallo, reintento en el proximo ciclo")
         return false
     end
+    local buyPhase = false -- true mientras el autofarm va al lugar y compra sus impresoras
+    PIA.farmBusy = function() return autoP and buyPhase end
     task.spawn(function()
         while alive() do
             task.wait(K.cycle)
             if autoP then
+                buyPhase = true
                 local okc, err = pcall(function()
                     if not ensureAtFarm() then return end
                     -- 1) completar las 3
@@ -3105,12 +3115,15 @@ end)()
                         if giveUp < K.giveUpCycles then return end
                     end
                     giveUp = 0
+                    buyPhase = false
                     -- 2) desbloquear una sola vez, 3) recoger
                     if n > 0 then
                         if unlockPrinters() > 0 then task.wait(.5) end
                         collect()
                     end
+                    if PIA.oc and PIA.oc.get() then PIA.oc.run() end
                 end)
+                buyPhase = false
                 if not okc then log("auto error: " .. tostring(err)) end
             end
         end
@@ -3131,7 +3144,7 @@ end)()
         autoP = v giveUp = 0
         if v then
             startedAt = os.clock()
-            for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end -- las que ya existen se asumen desbloqueadas: no se les manda F
+            for _, lp in ipairs(myPrinters()) do if lp:GetAttribute("Locked") ~= true then unlocked[lp] = true end end -- las que ya existen se asumen desbloqueadas, salvo que el juego diga que estan bloqueadas
             startTrack()
         elseif PIA.tp and PIA.tp.cancel then
             PIA.tp.cancel() -- si estaba intentando el TP, se corta al apagar
@@ -3140,6 +3153,13 @@ end)()
     sw1 = switchRow(r1, "Autofarm de impresoras", "Va al lugar, pone las 3 y recoge el dinero solo", false, function(v)
         setAuto(v)
         if PIA.syncModule then PIA.syncModule("farm") end
+    end)
+    switchRow(r1, "Auto overclock", "Le pone el Overclocker a tus impresoras y ya", false, function(v)
+        if PIA.oc then PIA.oc.set(v) end
+    end)
+    switchRow(r1, "Dinero de impresoras (ESP)", "Muestra sobre cada impresora tuya su dinero y la distancia", FM.esp == true, function(v)
+        FM.esp = v
+        if PIA.money then PIA.money.setEsp(v) end
     end)
     switchRow(r1, "Anti-AFK", "Evita que Roblox te saque por inactividad", (CFG.ex and CFG.ex.afk) == true, function(v)
         if type(CFG.ex) ~= "table" then CFG.ex = {} end
@@ -3210,7 +3230,7 @@ end)()
     Button(grid,"COMPRAR 1",{prim=true,size=UDim2.new(1/3,-4,0,32)},function() task.spawn(buyOne, true) end).LayoutOrder = 1
     Button(grid,"UNLOCK F",{size=UDim2.new(1/3,-4,0,32)},function() unlockPrinters(true) end).LayoutOrder = 2
     Button(grid,"RETIRAR E",{size=UDim2.new(1/3,-4,0,32)},function()
-        for _, lp in ipairs(myPrinters()) do unlocked[lp] = true end
+        for _, lp in ipairs(myPrinters()) do if lp:GetAttribute("Locked") ~= true then unlocked[lp] = true end end
         collect()
     end).LayoutOrder = 3
     do
@@ -3222,11 +3242,21 @@ end)()
         local l3 = label(c, "Ganado: --", 14, F.bold, 0, {LayoutOrder = 4})
         local l4 = label(c, "Gastado: --", 12, F.reg, .1, {LayoutOrder = 5})
         local l5 = label(c, "Activo: --", 12, F.reg, .1, {LayoutOrder = 6})
+        local l6 = label(c, "Impresoras: --", 12, F.reg, .1, {LayoutOrder = 7})
+        local l7 = label(c, "Overclock: --", 12, F.reg, .1, {LayoutOrder = 8})
         task.spawn(function()
             while alive() do
                 task.wait(.5)
                 if win.isOpen() then
                     local now = readMoney()
+                    if PIA.money then
+                        local tv, tn = PIA.money.total()
+                        l6.Text = string.format("Mis impresoras: %s en %d", fmt(tv), tn)
+                    end
+                    if PIA.oc then
+                        local d, st = PIA.oc.stats()
+                        l7.Text = string.format("Overclock: %s | completados %d", st, d)
+                    end
                     l1.Text = "Inicial: " .. fmt(startMoney)
                     l2.Text = "Ahora: " .. fmt(now)
                     l3.Text = "Ganado: " .. (startMoney and fmt(earned) or "--")
@@ -4681,108 +4711,149 @@ end)()
         destroy = function() on = false end,
     }
 end)()
--- ===== Modulo AUTO OVERCLOCK: pone el Overclocker a tus impresoras y deja que el servidor termine solo =====
+-- ===== AUTO OVERCLOCK (parte del Autofarm): una impresora a la vez, con Begin del servidor y confirmacion End|Done =====
 ;(function()
     local function alive() return genv.PIA == PIA end
     local Rs = game:GetService("ReplicatedStorage")
     local ev = Rs:FindFirstChild("Events")
     local OC = ev and ev:FindFirstChild("Overclock")
+    local buyEv = ev and ev:FindFirstChild("BuyTeamShopItem")
     local cfgT
     local cfgMod = Rs:FindFirstChild("Bitcoin") and Rs.Bitcoin:FindFirstChild("Config")
     if cfgMod then pcall(function() cfgT = require(cfgMod) end) end
     local TOOL = cfgT and cfgT.OVERCLOCKER or "Overclocker"
-    local RANGE = cfgT and cfgT.UseRange or 14
-    local HOLD = (cfgT and cfgT.OverclockTime or 20) + 5 -- no repetir sobre la misma impresora mientras trabaja
+    local RANGE = cfgT and cfgT.UseRange or 14 -- el servidor tambien valida esta distancia
+    local WAIT_END = (cfgT and cfgT.OverclockTime or 20) + 8
 
-    local on, done, started = false, 0, nil
+    local on, busy, done, status = false, false, 0, "Apagado"
+    local beginAck, endDone = false, false
     local pending = setmetatable({}, {__mode = "k"})
-    local sw, stLbl
+    local lastFail = -99
 
     if OC and OC:IsA("RemoteEvent") then
         bind(OC.OnClientEvent, function(act, data)
-            if act == "End" and data == "Done" then done += 1 end
+            if act == "Begin" then beginAck = true
+            elseif act == "End" and data == "Done" then endDone = true done += 1 end
         end)
     end
 
-    local function partOf(m)
-        if m:IsA("BasePart") then return m end
-        return m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
+    local function installCancelBlock()
+        if genv.__PIA_OC_HOOK or not (OC and hookmetamethod and getnamecallmethod) then return end
+        genv.__PIA_OC_HOOK = true
+        local old
+        old = hookmetamethod(game, "__namecall", function(self, ...)
+            if self == OC and getnamecallmethod() == "FireServer" and (...) == "Cancel" and on then return end
+            return old(self, ...)
+        end)
+    end
+    local function isMine(m)
+        return m:GetAttribute("OwnerId") == pl.UserId or m.Name:find(pl.Name .. "'s", 1, true) ~= nil or m:GetAttribute("Owner") == pl.Name
+    end
+    local function findTool()
+        local bp, c = pl:FindFirstChild("Backpack"), pl.Character
+        return (c and c:FindFirstChild(TOOL)) or (bp and bp:FindFirstChild(TOOL))
     end
     local function equip()
         local c = pl.Character
         if not c then return false end
         if c:FindFirstChild(TOOL) then return true end
-        local bp = pl:FindFirstChild("Backpack")
-        local t = bp and bp:FindFirstChild(TOOL)
+        local t = findTool()
         local h = c:FindFirstChildOfClass("Humanoid")
         if t and h then pcall(function() h:EquipTool(t) end) end
+        task.wait(.15)
         return c:FindFirstChild(TOOL) ~= nil
     end
-    local function setStatus(t) if stLbl then stLbl.Text = t end end
-
-    local function step()
-        -- el juego cancela si el tool no esta en la mano: se mantiene equipado mientras haya impresoras trabajando
-        for _, t in pairs(pending) do
-            if os.clock() - t < HOLD then equip() break end
+    local function dosh()
+        local ls = pl:FindFirstChild("leaderstats")
+        local d = ls and ls:FindFirstChild("Dosh")
+        return d and d.Value or -1
+    end
+    -- el Overclocker se consume al usarlo: si falta, se intenta comprar (BuyTeamShopItem; el servidor rechaza en silencio por rango o dinero)
+    local function ensureTool()
+        if findTool() then return true end
+        if not buyEv or os.clock() - lastFail < 15 then return false end
+        local before = dosh()
+        status = "Comprando " .. TOOL
+        pcall(function() buyEv:FireServer(TOOL) end)
+        local t0 = os.clock()
+        while os.clock() - t0 < 1.8 do
+            if findTool() then return true end
+            task.wait(.1)
         end
+        lastFail = os.clock()
+        status = (dosh() >= before) and ("El servidor rechazo la compra de " .. TOOL .. " (rango o dinero)") or ("Compra sin tool: " .. TOOL)
+        return false
+    end
+
+    -- un paso (como tu v7): Cancel bloqueado, Begin a todas las tuyas que esten a <= 14 studs; si ninguna esta cerca, se acerca a la mas cercana
+    local function step()
         local f = workspace:FindFirstChild("Laptops")
         local hrp = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
-        if not (f and hrp and OC) then setStatus(OC and "Esperando" or "No disponible en este juego") return end
-        local n, sent = 0, 0
+        local hum = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+        if not (f and OC and hrp and hum and hum.Health > 0) then status = OC and "Esperando" or "No disponible" return end
+        local cand, mine = {}, 0
         for _, m in ipairs(f:GetChildren()) do
-            if (m:IsA("Model") or m:IsA("Folder")) and m.Name:find(pl.Name .. "'s", 1, true)
-               and m:GetAttribute("Overclocked") ~= true and m:GetAttribute("Locked") ~= true
-               and not (pending[m] and os.clock() - pending[m] < HOLD) then
-                local p = partOf(m)
-                if p and (p.Position - hrp.Position).Magnitude <= RANGE then
-                    n += 1
-                    if not equip() then setStatus("No tienes el Overclocker") return end
-                    pending[m] = os.clock()
-                    pcall(function() OC:FireServer("Begin", m) end)
-                    sent += 1
-                    task.wait(.3)
+            if m:IsA("Model") and isMine(m) then
+                mine += 1
+                if m:GetAttribute("Overclocked") ~= true and m:GetAttribute("Locked") ~= true and not (pending[m] and os.clock() - pending[m] < WAIT_END) then
+                    local p = m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
+                    if p then cand[#cand + 1] = { m = m, p = p, d = (p.Position - hrp.Position).Magnitude } end
                 end
             end
         end
-        setStatus(sent > 0 and ("Puesto en " .. sent) or "Nada por hacer cerca")
+        if #cand == 0 then
+            status = mine == 0 and "No veo impresoras tuyas" or "Todas tus impresoras tienen overclock (o estan bloqueadas)"
+            return
+        end
+        table.sort(cand, function(x, y) return x.d < y.d end)
+        if cand[1].d > RANGE - 1 then
+            status = "Acercandome a la impresora"
+            local api = PIA.tp
+            if not (api and api.runTP) then status = "TP no disponible" return end
+            local dest = cand[1].p.Position + Vector3.new(0, 3, 0)
+            api.runTP(function() return dest end, "overclock", function() return not on or not alive() end, false)
+            task.wait(.6)
+            hrp = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            for _, e in ipairs(cand) do e.d = (e.p.Position - hrp.Position).Magnitude end
+            if cand[1].d > RANGE then status = "No pude acercarme a la impresora" return end
+        end
+        installCancelBlock()
+        busy = true
+        for _, e in ipairs(cand) do
+            if not (on and alive()) then break end
+            if (e.p.Position - hrp.Position).Magnitude <= RANGE then
+                if not ensureTool() then
+                    if not status:find("rechazo") and not status:find("Compra sin") then status = "No tienes el " .. TOOL end
+                    break
+                end
+                if not equip() then status = "No pude equipar " .. TOOL break end
+                pending[e.m] = os.clock()
+                beginAck = false
+                pcall(function() OC:FireServer("Begin", e.m) end)
+                status = "Begin enviado a " .. e.m.Name
+                task.wait(.4)
+            end
+        end
+        busy = false
     end
 
+    -- solo lo llama el Autofarm (dentro de su ciclo): sin autofarm activo no compra ni pone nada
     local function setOn(v)
-        if v == on then return end
-        on = v
-        if v then
-            started = os.clock()
-            task.spawn(function()
-                while alive() and on do
-                    pcall(step)
-                    task.wait(1.5)
-                end
-            end)
-        else
-            setStatus("Apagado")
-        end
-        if PIA.syncModule then PIA.syncModule("overclock") end
+        on = v == true
+        if not on then status = "Apagado" end
+    end
+    local function run()
+        if not on or busy then return end
+        pcall(step)
     end
 
-    local win = makeWindow("overclock", "AUTO OVERCLOCK", 320, 250)
-    local body = win.body
-    local r = rows(body)
-    sw = switchRow(r, "Auto overclock", "Pone el Overclocker a tus impresoras cercanas y ya", false, function(v) setOn(v) end)
-    local c = card(body, "a")
-    local l1 = label(c, "Completados: 0", 13, F.bold, 0, {LayoutOrder = 1})
-    local l2 = label(c, "Activo: --", 12, F.reg, .1, {LayoutOrder = 2})
-    stLbl = label(c, "Apagado", 12, F.reg, .1, {LayoutOrder = 3})
-    task.spawn(function()
-        while alive() do
-            task.wait(.5)
-            l1.Text = "Completados: " .. done
-            if on and started then
-                local el = math.floor(os.clock() - started)
-                l2.Text = string.format("Activo: %02d:%02d:%02d", el // 3600, el % 3600 // 60, el % 60)
-            end
-        end
-    end)
-
+    PIA.oc = {
+        set = setOn,
+        run = run,
+        get = function() return on end,
+        stats = function() return done, status end,
+    }
 end)()
 -- ===== Modulo VENTA INTELIGENTE: cuando te piden un item, lo compra si hace falta y lo vende con tu porcentaje =====
 ;(function()
@@ -5148,6 +5219,180 @@ end)()
         get = function() return on end,
         enable = function(v) setOn(v) sw.set(v) end,
         destroy = function() on = false end,
+    }
+end)()
+-- ===== DINERO DE IMPRESORAS: memoria + estimacion (como tu Money ESP v4), total para el Autofarm y ESP opcional =====
+;(function()
+    local function alive() return genv.PIA == PIA end
+    local root = (gethui and gethui()) or game:GetService("CoreGui")
+    local gui = Instance.new("Folder")
+    gui.Name = "PIA_Money"
+    gui.Parent = root
+    local anchors = Instance.new("Folder") -- partes locales invisibles: el ESP sigue vivo aunque el juego descargue la impresora
+    anchors.Name = "PIA_MoneyAnchors"
+    anchors.Parent = workspace
+
+    local esp = type(CFG.farm) == "table" and CFG.farm.esp == true
+    local byKey, order = {}, {}
+    local gRate = nil
+    local totalV, totalN = 0, 0
+
+    local function nowT()
+        local ok, t = pcall(function() return workspace:GetServerTimeNow() end)
+        return (ok and t) or os.time()
+    end
+    local function parseMoney(txt)
+        if type(txt) ~= "string" then return nil end
+        local mult = 1
+        local low = txt:lower()
+        if low:find("k") then mult = 1000 elseif low:find("m") then mult = 1000000 end
+        local n = tonumber((txt:gsub("[^%d%.]", "")))
+        return n and n * mult or nil
+    end
+    local function partOf(m) return m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true) end
+    local function earnLabel(m)
+        for _, d in ipairs(m:GetDescendants()) do
+            if d:IsA("TextLabel") then
+                local n = d.Name:lower()
+                if n:find("earn") or n:find("money") or n:find("cash") or tostring(d.Text):find("£") then return d end
+            end
+        end
+        return nil
+    end
+    local function isMine(m)
+        return m:GetAttribute("OwnerId") == pl.UserId or m.Name:find(pl.Name .. "'s", 1, true) ~= nil or m:GetAttribute("Owner") == pl.Name
+    end
+    local function fmt(n) return tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "") end
+    local function keyOf(pos) return string.format("%.0f,%.0f,%.0f", pos.X, pos.Y, pos.Z) end
+
+    local function dropVisual(e)
+        if e.bb then pcall(function() e.bb:Destroy() end) e.bb, e.lbl = nil, nil end
+        if e.anchor then pcall(function() e.anchor:Destroy() end) e.anchor = nil end
+    end
+    local function ensureVisual(e)
+        if e.bb and e.bb.Parent then return end
+        local a = Instance.new("Part")
+        a.Anchored, a.CanCollide, a.CanQuery, a.CanTouch, a.Transparency = true, false, false, false, 1
+        a.Size = Vector3.new(.2, .2, .2)
+        a.CFrame = CFrame.new(e.pos)
+        a.Parent = anchors
+        local bb = Instance.new("BillboardGui")
+        bb.Size = UDim2.fromOffset(170, 46)
+        bb.StudsOffset = Vector3.new(0, 4, 0)
+        bb.AlwaysOnTop = true
+        bb.MaxDistance = 100000
+        bb.Adornee = a
+        bb.Parent = gui
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.fromScale(1, 1)
+        lbl.BackgroundTransparency = 1
+        lbl.TextColor3 = Color3.fromRGB(120, 255, 120)
+        lbl.TextStrokeTransparency = .25
+        lbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+        lbl.TextScaled = true
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Parent = bb
+        e.anchor, e.bb, e.lbl = a, bb, lbl
+    end
+
+    local function scan()
+        local f = workspace:FindFirstChild("Laptops")
+        local hrp = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+        local mp = hrp and hrp.Position or Vector3.zero
+        local live = {}
+        if f then
+            for _, m in ipairs(f:GetChildren()) do
+                if m:IsA("Model") and isMine(m) then
+                    pcall(function()
+                        local part = partOf(m)
+                        if not part then return end
+                        local k = keyOf(part.Position)
+                        local e = byKey[k]
+                        if not e then
+                            e = { pos = part.Position, rate = nil, lastVal = nil }
+                            byKey[k] = e
+                            order[#order + 1] = e
+                        end
+                        live[e] = true
+                        e.model, e.pos = m, part.Position
+                        local b, ba = m:GetAttribute("Base"), m:GetAttribute("BaseAt")
+                        if type(b) == "number" then e.base = b end
+                        if type(ba) == "number" then e.baseAt = ba end
+                        local lb = earnLabel(m)
+                        local v = lb and parseMoney(lb.Text)
+                        e.v = v
+                        if v then
+                            -- calibra solo si el contador se movio: una pantalla congelada (lejos) no enseña nada
+                            if e.prevLive and v ~= e.prevLive and e.base and e.baseAt then
+                                local el = nowT() - e.baseAt
+                                if el > 10 and v > e.base then
+                                    local r = (v - e.base) / el
+                                    if r > 0 and r < 1000 then e.rate = e.rate and (e.rate * .7 + r * .3) or r end
+                                end
+                            end
+                            e.prevLive = v
+                            e.lastVal = v
+                        end
+                    end)
+                end
+            end
+        end
+        local rs = {}
+        for _, e in ipairs(order) do if e.rate then rs[#rs + 1] = e.rate end end
+        if #rs > 0 then table.sort(rs) gRate = rs[math.ceil(#rs / 2)] end
+        -- las que el juego descargo se conservan con su ultima base (estimado); si ya estan cerca y no existen, se borran
+        for i = #order, 1, -1 do
+            local e = order[i]
+            if not live[e] then
+                e.model, e.v = nil, nil
+                if (e.pos - mp).Magnitude < 120 then
+                    dropVisual(e)
+                    byKey[keyOf(e.pos)] = nil
+                    table.remove(order, i)
+                end
+            end
+        end
+        local sum, n = 0, 0
+        for _, e in ipairs(order) do
+            -- Base + (ahora - BaseAt) * tasa: los atributos se replican siempre, la pantalla no (se congela lejos)
+            local val, tag
+            local r = e.rate or gRate
+            if e.base and e.baseAt and r then
+                val, tag = e.base + (nowT() - e.baseAt) * r, e.model and "" or " (est.)"
+            elseif e.v then
+                val, tag = e.v, " (sin tasa)"
+            elseif e.lastVal then
+                val, tag = e.lastVal, " (ultimo, sin tasa)"
+            end
+            if val then sum += val n += 1 end
+            if esp then
+                ensureVisual(e)
+                e.lbl.Text = string.format("£%s%s\n%.0f studs", val and fmt(val) or "?", tag or "", (e.pos - mp).Magnitude)
+            elseif e.bb then
+                dropVisual(e)
+            end
+        end
+        totalV, totalN = sum, n
+    end
+
+    task.spawn(function()
+        while alive() do
+            task.wait(.4)
+            pcall(scan)
+        end
+        for _, e in ipairs(order) do dropVisual(e) end
+        pcall(function() gui:Destroy() anchors:Destroy() end)
+    end)
+
+    PIA.money = {
+        setEsp = function(v)
+            esp = v == true
+            if type(CFG.farm) ~= "table" then CFG.farm = {} end
+            CFG.farm.esp = esp
+            saveCfg()
+        end,
+        esp = function() return esp end,
+        total = function() return totalV, totalN end,
     }
 end)()
 
