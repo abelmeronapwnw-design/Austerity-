@@ -1,3 +1,8 @@
+-- ===== PLACE GUARD =====
+if game.PlaceId ~= 138857780930989 then
+	warn("[GUARD] PlaceId incorrecto ("..tostring(game.PlaceId)..") - script cancelado")
+    	return
+        end
 -- Luau | PIA_hub.lua | Roblox client via Delta | PIA: Home, Misc, Ajustes, Contribuidores + TP, Carros, Autofarm, Elfos, Venta, Soltar/Reset, Armas, Arresto, ESP, Extras
 local genv = getgenv and getgenv() or _G
 if genv.__PIA_Destroy then pcall(genv.__PIA_Destroy) end
